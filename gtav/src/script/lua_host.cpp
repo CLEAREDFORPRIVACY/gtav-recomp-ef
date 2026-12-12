@@ -45,6 +45,7 @@
 #include "../native/paths.h"
 #include "../native/safe_read.h"
 #include "natives.h"
+#include "sound.h"
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -1253,6 +1254,7 @@ bool CreateState() {
   const luaL_Reg game_lib[] = {{"frame", GameFrame}, {"time", GameTime}, {"platform", GamePlatform}, {"host", GameHost}, {nullptr, nullptr}};
   luaL_newlib(L, game_lib);
   lua_setglobal(L, "game");
+  sound::Register(L, ScriptsDir() / "sounds");
   lua_register(L, "wait", Wait);
   lua_register(L, "WAIT", Wait);  // ScriptHook V spelling
   lua_register(L, "log", Log);
@@ -1575,6 +1577,7 @@ void OnScriptThread(PPCContext& ctx, uint8_t* base) {
     g_crash_notice.clear();
   }
   for (auto& s : g_scripts) Run(s, now);
+  sound::Update();
   g_ctx = nullptr;
   inside = false;
 }

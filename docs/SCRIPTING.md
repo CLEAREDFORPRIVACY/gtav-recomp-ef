@@ -135,6 +135,27 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
 | `game.platform()` | `"windows"`, `"linux"`, `"macos"`, `"ios"` or `"android"` (phones: touch only) |
 | `script_name()` | this script's file name |
 
+## Sounds
+
+Scripts can play their own WAV files (any rate, 8/16/32-bit, mono or stereo) from `scripts/sounds`:
+
+```lua
+sound.play("mymod/hello.wav")                                         -- at once
+sound.play("mymod/dispatch.wav", {radio = true, channel = "radio"})   -- over a police radio, after the last radio line
+if not sound.playing("radio") then ... end
+```
+
+| Function | |
+|---|---|
+| `sound.play(file, opts)` | plays `scripts/sounds/<file>`; returns an id, or `nil` and why. `opts`: `volume` (1 = as recorded), `channel` (a name: lines on one channel play one after another), `radio` (band-limited, a little distorted, hiss and a squelch before and after: a voice over a police radio) |
+| `sound.stop(target)` | stops an id, a channel, or (nothing) every sound |
+| `sound.playing(target)` | true while that id or channel plays or has lines waiting (nothing: any sound) |
+| `sound.volume(target, v)` | changes the volume as it plays (e.g. by distance, from `tick`) |
+| `sound.length(file, opts)` | its length in seconds (with `{radio = true}`: including the squelch) |
+
+Sounds play next to the game's audio at the volume given: the game's volume settings and pause menu don't
+apply. To make WAVs on a Mac: `afconvert -f WAVE -d LEI16@22050 -c 1 in.m4a out.wav`.
+
 ## Things to know
 
 - Scripts run inside a long-lived game script (`main_persistent`, `main`, the controllers; the list
@@ -150,6 +171,66 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
   ignore the pad while `key.any()` is true, as `menu.lua` does.
 - `storage` writes `scripts/settings/<script>.txt` (and `_shared.txt`) within a second of a
   change. It is the only file a script can write: at most 256 keys, values up to 4 KB.
+
+## Gotchas: cars, objects, cameras and peds
+
+Found while writing a long scripted mission. None of these raise an error: the command works, but not the
+way you'd expect.
+
+**Cars**
+- `GET_GROUND_Z_FOR_3D_COORD(x, y, from)` returns the first surface below `from`. Near a bridge or an
+  elevated road, a start height a few meters up finds the deck: the car is created up there and falls in
+  view. Start just above the height you expect and accept the answer only if it is close to it.
+- Create a car slightly above the ground, call `SET_VEHICLE_ON_GROUND_PROPERLY`, and
+  `FREEZE_ENTITY_POSITION(v, true)` until it should move. Empty script cars on a slope roll away;
+  `SET_VEHICLE_HANDBRAKE(v, true)` and a freeze a few seconds later keep a parked one in place.
+- Cars about 100 m or more from the player don't move: `SET_VEHICLE_FORWARD_SPEED` and driving tasks do
+  nothing out there. Move far cars with `SET_ENTITY_COORDS_NO_OFFSET` while nobody can see them.
+- A driven script car in a street whose road nodes are switched off stops nose to nose with others and
+  blocks it. Use parked cars there.
+- `SET_ENTITY_HEADING` on a sliding car turns it, but it slides on and turns back. To leave a crashed car
+  at a chosen angle, turn it to that heading and set it again every frame until it stops.
+- A wrecked car with very low engine health catches fire from the first hits. Keep the engine health
+  around 250-300 (smoking) and use `SET_ENTITY_PROOFS` for fire and explosions if it must not burn.
+- A ped told to enter a particular seat can fail without an error. Try another seat after a few seconds,
+  and fall back to `SET_PED_INTO_VEHICLE` when no one is looking.
+- Nobody can fire a two-handed weapon from a car seat in this build. Give peds a one-handed gun (a pistol or
+  micro SMG) while they're in cars.
+
+**Objects**
+- An object created inside an interior that wasn't loaded yet gets no room and isn't drawn when seen from
+  inside; `SET_ENTITY_COORDS` also resets the room. Call `FORCE_ROOM_FOR_ENTITY(obj, interior, room_key)`
+  after every move, with the interior and room key of a game object in the same room
+  (`GET_INTERIOR_FROM_ENTITY`, `GET_ROOM_KEY_FROM_ENTITY`). Check the object's room key is not 0.
+- To replace a map object with your own, hide the original with
+  `CREATE_MODEL_HIDE_EXCLUDING_SCRIPT_OBJECTS`, create your copy, and `REMOVE_MODEL_HIDE` when done.
+- `PLACE_OBJECT_ON_GROUND_PROPERLY` leaves some props floating (one sat 1.2 m up). Find the floor with
+  `GET_GROUND_Z_FOR_3D_COORD` from just above the spot and add the model's lowest point from
+  `GET_MODEL_DIMENSIONS`. Do it again for every model you swap in.
+- A door lock set while the player is outside the door's interior doesn't hold. Set it again while the
+  player is inside.
+- A ped's position is about 1 m above its feet. Draw markers at the ground's z from
+  `GET_GROUND_Z_FOR_3D_COORD`, not at a ped's z, and keep them out of arches and doorways, where they are
+  hard to see.
+
+**Cameras**
+- A script camera inside a wall or pillar shows the outside world, or just the wall. There is no raycast
+  command to check for this (only `IS_SPHERE_VISIBLE`), so place cameras at spots you know are clear, such
+  as beside the player, and ease in with `RENDER_SCRIPT_CAMS(true, true, 500, true, false)`.
+- A ped moved into place while the camera is already on the spot is seen dropping in. Move peds before
+  the camera cuts to them, and only if they are not already near their mark.
+
+**Peds in a fight**
+- `IS_PED_SHOOTING` is true only on the frame a shot is fired. Check it every frame.
+- A combat task given while the target is inside an interior leaves police standing idle once the target
+  comes out. Give it again when the target leaves.
+- Police with pistols 70 m away don't fire. Give them rifles, `SET_PED_SEEING_RANGE` of 150 m or more,
+  `SET_PED_COMBAT_RANGE(ped, 2)` and `TASK_COMBAT_PED`. A defensive area
+  (`SET_PED_SPHERE_DEFENSIVE_AREA`) with `SET_PED_COMBAT_MOVEMENT(ped, 0)` keeps them where you put them.
+- Allies get killed quickly as they climb out of a car under heavy fire, whatever their health and armour.
+  Make them `SET_ENTITY_INVINCIBLE` until they reach cover, then turn it off.
+- Scripted peds in the player's group are moved near the player when they fall behind, onto the nearest
+  walking map. Inside an added interior with no walking map that can be the floor of the building above.
 
 ## Picking keys
 
@@ -216,6 +297,8 @@ a Lua error. Avoid them, or use the safe alternative listed.
 | Command | Seen | Use instead |
 |---|---|---|
 | `SET_VEHICLE_DAMAGE` (random offsets, damage 1000-10000) | guest read of 0xE4 straight away | `SET_VEHICLE_BODY_HEALTH`, `SET_VEHICLE_ENGINE_HEALTH`, `SMASH_VEHICLE_WINDOW`, `SET_VEHICLE_TYRE_BURST` |
+| `SET_VEHICLE_TYRE_BURST` on a wheel the car doesn't have | guest read of 0 (`lr 0`) | a car's tires are 0, 1, 4, 5; 2 and 3 only on six-wheelers |
+| `CREATE_VEHICLE` with the vehicle pool full | guest read of 0 (`lr 0`) | keep about 35 script and parked cars in a busy scene, with traffic turned down |
 
 Commands with `Vector3*` out-parameters (`GET_CLOSEST_VEHICLE_NODE`, `GET_SAFE_COORD_FOR_PED`, ...)
 write through the game's own vector copy-back, which the host performs after each call, so

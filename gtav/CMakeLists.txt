@@ -88,6 +88,7 @@ set(GTAV_SOURCES
     src/native/touch_controls.cpp
     src/script/natives.cpp
     src/script/lua_host.cpp
+    src/script/sound.cpp
 )
 
 if(WIN32)
