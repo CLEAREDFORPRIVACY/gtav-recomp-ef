@@ -42,8 +42,9 @@ New installs are the same as 0.5.0 (see its
 
 - **Android: shaders translate again (#92).** 0.6.0's shader translator couldn't start on phones,
   so every shader failed and the screen stayed black.
-- **Android: no more flat gray squares (#94):** poles, people and sand drawn as gray 16x16 tiles.
-  0.6.0 had turned off a renderer path that phones need; it is on again there.
+- **Android: no more flat gray squares on thin objects against the sky (#94):** poles, lamp posts
+  and railings drawn as gray 16x16 tiles on Adreno. The lighting pass no longer skips tiles it
+  took for empty sky (found and measured by @link2hearth: no GPU cost on an Adreno 840).
 - **Android: Galaxy S22 / One UI link failure, "Pointer tag was truncated" (#48).** The build
   tools the app starts now run without Android's heap pointer tagging.
 - **Android: phones with a CPU too old for this build** (Snapdragon 685 and other ARMv8.0 chips,
@@ -65,6 +66,10 @@ New installs are the same as 0.5.0 (see its
 - **Android: possible fix for a crash at start on older Adreno drivers** (Retroid Pocket 5,
   Adreno 650 with Vulkan 1.1, #123): the renderer's placeholder textures use a more common
   format. Untested on that device.
+- **Android: a crashed link is retried.** The game build on the phone sometimes stopped with
+  *Linking failed*; the link now runs once more on one thread before giving up.
+- **Low-RAM PCs:** the renderer's texture memory can be lowered with
+  `gtav_native_texture_budget_mb=384` in `gtav_settings.ini` (default 1024; #98).
 - **Slow CPUs (fewer than 6 threads):** a warning was written to the log thousands of times a
   minute; now once (#98, #111).
 - **Linux / Steam Deck: the game window no longer freezes with "not responding"** and no keyboard
@@ -91,9 +96,6 @@ New installs are the same as 0.5.0 (see its
 
 ## Known issues
 
-- Android: the game build on the phone can stop with *Linking failed* and no other detail (seen
-  once on a Galaxy S23 FE; the next try worked). Press **Install** again; only the
-  build is redone.
 - Intel UHD 620 laptops: the picture could stay on the Ludendorff text while the game ran (#111).
   0.6.1 has a likely fix (above); if it still happens, please attach `data\logs\gtav.log` and
   `logs\stderr.txt` there.
@@ -116,6 +118,6 @@ New installs are the same as 0.5.0 (see its
 
 | file | SHA-256 |
 |---|---|
-| `gtav-recomp-linux-x64.tar.gz` | `b62483f1b735ae3520cb1fe0bdb054df29f2746ae5b4fc20f292a2e33d4c7b4d` |
-| `GTAV.apk` | `a3328f0d15308ed048cc4b0461b02a7777e723ec44cf3d622052770e833012f4` |
-| `gtav-recomp-src-v0.6.1.tar.xz` | `3dc6ee9d27fd95b61cc9125f92958b9e113b3d31db803ca48f83ba227da11acd` |
+| `gtav-recomp-linux-x64.tar.gz` | `370d5c28f07223eb925badcf21ed4deccdd14d0070530f20de6bfdf722ea3690` |
+| `GTAV.apk` | `a83c38c7c74576d1010e846d0ddd8e0cd1d1e31acd81bdf71a6fe0340b2825dd` |
+| `gtav-recomp-src-v0.6.1.tar.xz` | `4c07a3508693240214a4f68f73d81bce49ad218a8d350862a9466d29a016959b` |

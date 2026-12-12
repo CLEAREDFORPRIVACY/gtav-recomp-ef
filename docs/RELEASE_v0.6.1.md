@@ -1,6 +1,6 @@
 # v0.6.1 build sheet (release candidate)
 
-Replaces v0.6.0-linux (drafted again: its APK could not translate shaders). Code at tag `v0.6.1` (eb6587d)
+Replaces v0.6.0-linux (drafted again: its APK could not translate shaders). Code at tag `v0.6.1` (33a4a1f)
 on `max-perf` (Android 0.6.1, versionCode 7). Built here: Linux package, APK, source archive.
 To build on the owner's machines: Windows zip, Mac zip / iPhone shell (shared fixes are in the
 same tag; the Windows launcher cross-compiles with clang-cl, ~/winsdk).
@@ -21,12 +21,13 @@ same tag; the Windows launcher cross-compiles with clang-cl, ~/winsdk).
 | Swap chain rebuilt when acquire/present fails; Windows stderr.txt (#111) | 6d75488 | Linux: acquire failed ~11x in 5 min with a hidden window, rebuilt, renders; **not run on Intel UHD / Windows** |
 | Null textures RGBA8 (#123) | 400bffb | Linux renders; S23 FE (final APK); **not on an Adreno 650** |
 | SDK: too-few-cores warning once (#98, #111) | eb6587d | compiled; branch not reachable on this 20-thread laptop |
-| Android in-pass resolves on by default (#94) | 6ef91c7 | S23 FE, same save: gray tiles with them off, none with them on and with the final APK's default; exposure steady |
+| Texture budget in gtav_settings.ini, desktop (#98) | f6537dc | Linux: ini value 384 -> budget 384 MB |
+| Android tile variant `_tiles3`, no sky tiles (#94, @link2hearth); 6ef91c7 undone (it changed nothing: Android also needs GTAV_NATIVE_FETCH_RESOLVE=1); phone link retried on one thread | 33a4a1f | S23 FE: `_tiles3` made and used, sky normal, 41 fps; link retry not triggered in 3 builds since |
 
 ## Linux package
 
-`gtav-recomp-linux-x64.tar.gz` 212,923,984 bytes, SHA-256
-`b62483f1b735ae3520cb1fe0bdb054df29f2746ae5b4fc20f292a2e33d4c7b4d`; 811 files, 623 MB unpacked.
+`gtav-recomp-linux-x64.tar.gz` 212,936,456 bytes, SHA-256
+`370d5c28f07223eb925badcf21ed4deccdd14d0070530f20de6bfdf722ea3690`; 811 files, 623 MB unpacked.
 Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged with
 `--compat --llvm build/llvm-19.1.5-rel --licenses dist/v0.5.0/licenses --ios dist/v0.5.0/ios
 --android dist/v0.6.1/android --tar`. `ios/` is still the 0.5.0 iPhone shell (the Mac builds the
@@ -35,13 +36,13 @@ Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged 
 ## APK
 
 `GTAV.apk` 180,770,213 bytes, SHA-256
-`a3328f0d15308ed048cc4b0461b02a7777e723ec44cf3d622052770e833012f4`, versionCode 7 / 0.6.1
+`a83c38c7c74576d1010e846d0ddd8e0cd1d1e31acd81bdf71a6fe0340b2825dd`, versionCode 7 / 0.6.1
 (`build/android-dll` at the tag, `make_shell.sh`).
 
 ## Source
 
-`gtav-recomp-src-v0.6.1.tar.xz` 134,323,052 bytes, SHA-256
-`3dc6ee9d27fd95b61cc9125f92958b9e113b3d31db803ca48f83ba227da11acd`
+`gtav-recomp-src-v0.6.1.tar.xz` 134,322,944 bytes, SHA-256
+`4c07a3508693240214a4f68f73d81bce49ad218a8d350862a9466d29a016959b`
 (`make_source_archive.sh ... v0.6.1 rexglue-sdk thirdparty/XenosRecomp thirdparty/plume`).
 
 ## Checks
@@ -69,6 +70,10 @@ Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged 
   no gray tiles; Linux runs with the fixes (above); final package and APK taint scans PASS, 0
   failing; package needs GLIBC 2.35 at most. (A host SDK build had overwritten the shared
   `rexglue-sdk/out/linux-amd64/Release` outputs; the compat build was redone from clean outputs.)
+- **Re-cut at 33a4a1f (12-12):** build ids exactly `v0.6.1` (docs stashed while configuring);
+  final APK installed over the previous build on the S23 FE, game rebuilt and linked first try,
+  0 shader failures; Linux update over the previous RC: rebuilt in 175 s, bank renders; scans of
+  the package and the APK PASS, 0 failing; GLIBC 2.35 at most.
 - **Performance:** no change on desktop hot paths (the mouse claim runs every 50 ms on Windows
   only; the writeback adds one format case). Phones run in-pass resolves again, as 0.5.0 did.
 
