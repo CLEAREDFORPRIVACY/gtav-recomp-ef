@@ -12,6 +12,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 struct PPCContext;
 
@@ -27,5 +29,30 @@ void OnScriptThread(PPCContext& ctx, uint8_t* base);
 // A script asked for the mouse cursor (mouse.release()): the renderer stops mouse look and shows
 // the system cursor until it calls mouse.capture() (or stops). Any thread.
 bool WantsCursor();
+
+// The Mods page of the settings menu (native/menu.cpp): what the host runs, and requests back to it.
+// Any thread; requests are carried out on the next script frame.
+struct ModInfo {
+  std::string id;        // folder name, or file name for a single-file mod (scripts/x.lua)
+  std::string title, version, author, description;  // mod.ini (title falls back to the id)
+  std::string status;    // "running", "waiting", "stopped", "crashed", "off", "needs ..."
+  std::string error;     // the first line of the last error, if any
+  bool enabled = true;   // not turned off in scripts/mods.ini
+  bool folder = false;
+  double avg_ms = 0, peak_ms = 0;  // time in the script per frame (peak over the last ~5 s)
+  uint32_t calls = 0;              // script commands per frame (average)
+};
+struct HostInfo {
+  bool active = false;   // the host has started (a mod exists and the command table is found)
+  std::string dir;       // the mods folder
+  double total_ms = 0;   // every mod, per frame
+  size_t memory_kb = 0, memory_limit_kb = 0;
+  std::vector<ModInfo> mods;
+  std::vector<std::string> console;  // console scrollback (newest last)
+};
+HostInfo Snapshot();
+
+enum class Request { kReloadAll, kReload, kEnable, kDisable, kClearQuarantine, kEval, kClearConsole };
+void Ask(Request request, const std::string& arg = {});
 
 }  // namespace gtav::script

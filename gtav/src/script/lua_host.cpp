@@ -15,8 +15,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -42,6 +45,7 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "../native/menu.h"
 #include "../native/paths.h"
 #include "../native/safe_read.h"
 #include "natives.h"
@@ -64,6 +68,13 @@ REXCVAR_DEFINE_STRING(gtav_scripts_hosts,
                       "GTAV", "Game scripts that may host the Lua scripts (long-lived: entities they create persist)");
 REXCVAR_DEFINE_STRING(gtav_scripts_dir, "", "GTAV",
                       "Folder of Lua scripts (empty: the scripts folder next to the game)");
+REXCVAR_DEFINE_INT32(gtav_scripts_memory_mb, 256, "GTAV",
+                     "Memory every Lua script together may use; a script that goes over is stopped");
+REXCVAR_DEFINE_BOOL(gtav_scripts_console, true, "GTAV", "Lua console in the settings menu's Mods page");
+REXCVAR_DEFINE_BOOL(gtav_scripts_auto_sigs, true, "GTAV",
+                    "Load scripts/lib/natives_sig.lua (command argument and return types) before the scripts");
+REXCVAR_DEFINE_BOOL(gtav_scripts_dump_natives, false, "GTAV",
+                    "Write every script command hash of this game to logs/native_hashes.txt (tools/scripts/gen_natives.py)");
 
 namespace gtav::script {
 namespace fs = std::filesystem;
@@ -87,10 +98,16 @@ std::string g_host_name;  // the game script hosting this frame's run (see IsHos
 PPCContext* g_ctx = nullptr;
 uint8_t* g_base = nullptr;
 
+// The host's API version (game.api(); mod.ini "api = N" asks for at least N). 1: the first host
+// (single files); 2: mod folders, mod.ini, shared, events/ui libraries, the Mods page.
+constexpr int kApiVersion = 2;
+
 struct Script {
-  std::string name;
-  fs::path path;
-  fs::file_time_type mtime{};
+  std::string name;   // the mod's id: its folder name, or the file name of a single-file mod (x.lua)
+  std::string store;  // its storage file: the folder name, or the file name without .lua
+  fs::path path;      // the file that runs (x.lua, or <folder>/main.lua)
+  fs::path dir;       // the mod's folder; empty for a single file
+  long long stamp = 0;  // newest change to the mod's files: a different value reloads it
   lua_State* co = nullptr;
   int thread_ref = LUA_NOREF, env_ref = LUA_NOREF;
   double wake = 0;
@@ -98,6 +115,18 @@ struct Script {
   bool main_done = false;
   bool has_tick = false;
   bool dead = false;
+  // mod.ini
+  std::string title, version, author, description;
+  std::vector<std::string> depends;  // mod.ini requires=
+  int api = 1;
+  // state for the Mods page
+  bool enabled = true;     // scripts/mods.ini
+  std::string blocked;     // why it doesn't start ("needs X")
+  std::string error;       // first line of the last error
+  bool crashed = false;    // quarantined
+  double frame_ms = 0, avg_ms = 0, peak_ms = 0, peak_at = 0;
+  uint32_t frame_calls = 0;
+  double avg_calls = 0;
 };
 
 lua_State* L = nullptr;
@@ -129,7 +158,7 @@ struct Journal {
 constexpr char kJournalMagic[8] = {'G', 'T', 'A', 'V', 'S', 'C', 'R', '1'};
 Journal* g_journal = nullptr;
 Journal g_journal_fallback{};  // when the file can't be mapped (still works, just not across crashes)
-std::string g_crash_notice;    // shown once scripts run
+std::vector<std::string> g_notices;  // shown through the game's feed once scripts run
 
 struct Quarantined {
   std::string script, command;
@@ -140,6 +169,22 @@ std::vector<Quarantined> g_quarantine;
 long long MtimeOf(const fs::path& p) {
   std::error_code ec;
   return (long long)fs::last_write_time(p, ec).time_since_epoch().count();
+}
+
+// Newest change to a mod: a single file's time; for a folder, its newest .lua file or mod.ini.
+long long ModStamp(const fs::path& p) {
+  std::error_code ec;
+  if (!fs::is_directory(p, ec)) return MtimeOf(p);
+  long long newest = 0;
+  int seen = 0;
+  fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end;
+  for (; !ec && it != end && seen < 4096; it.increment(ec), seen++) {
+    if (it.depth() >= 4) it.disable_recursion_pending();
+    const fs::path& f = it->path();
+    if ((f.extension() == ".lua" || f.filename() == "mod.ini") && it->is_regular_file(ec))
+      newest = std::max(newest, (long long)it->last_write_time(ec).time_since_epoch().count());
+  }
+  return newest;
 }
 
 void SaveQuarantine() {
@@ -164,10 +209,10 @@ void LoadQuarantine() {
   }
 }
 
-// Disabled? (true while the script's file is unchanged since the crash.)
-const Quarantined* QuarantineFor(const std::string& name, const fs::path& path) {
+// Disabled? (true while the mod's files are unchanged since the crash.)
+const Quarantined* QuarantineFor(const std::string& name, long long stamp) {
   for (const auto& q : g_quarantine)
-    if (q.script == name && q.mtime == MtimeOf(path)) return &q;
+    if (q.script == name && q.mtime == stamp) return &q;
   return nullptr;
 }
 
@@ -202,10 +247,10 @@ void OpenJournal() {
     const std::string script = j->script, command = j->command;
     REXLOG_ERROR("[script] the game crashed last time inside {} (called by {}): {} disabled until it changes",
                  command, script, script);
-    g_quarantine.push_back({script, command, MtimeOf(ScriptsDir() / script)});
+    g_quarantine.push_back({script, command, ModStamp(ScriptsDir() / script)});
     SaveQuarantine();
-    g_crash_notice = "~r~" + script + "~s~ was disabled: the game crashed in " + command +
-                     " last time. Edit the script, or remove it from scripts/quarantine.txt, to retry.";
+    g_notices.push_back("~r~" + script + "~s~ was disabled: the game crashed in " + command +
+                        " last time. Edit it, or retry it in the settings menu's Mods page (F1).");
   }
   std::memcpy(j->magic, kJournalMagic, 8);
   j->in_flight = 0;
@@ -579,10 +624,11 @@ void FlushStores() {
     if (ec) REXLOG_WARN("[script] couldn't save settings to {}: {}", StorePath(name).string(), ec.message());
   }
 }
-// The calling script's file name without .lua ("_shared" for the shared file).
+// The calling mod's storage name: its folder, or its file name without .lua ("_shared" for the
+// shared file).
 std::string StoreName(bool shared) {
   if (shared || !g_current) return "_shared";
-  return fs::path(g_current->name).stem().string();
+  return g_current->store;
 }
 int StorageGetIn(lua_State* s, bool shared) {
   const std::string key = luaL_checkstring(s, 1);
@@ -811,6 +857,7 @@ int CallNative(lua_State* s) {
   JournalBegin(name);
   HandlerAt(base, address)(ctx, base);
   JournalEnd();
+  if (g_current) g_current->frame_calls++;
   ctx = saved;
   CopyVectorResults(base, sp);
 
@@ -922,8 +969,31 @@ int NativeSig(lua_State* s) {
 
 constexpr const char* kLoaded = "gtav.loaded";
 
-// require("name"): scripts/lib/name.lua, run once with its own globals; returns what it returns
-// (or its globals table). Names are letters, digits, '_', '-' and '.', so nothing outside lib/.
+void PushNewEnv(lua_State* s);
+
+// Where require("name") finds a library: the calling mod's own lib/ folder, then scripts/lib, then
+// the lib/ folder of every other mod. A library is loaded once and shared by name, so mods (and a
+// mod's test) can share state through one.
+fs::path FindLibrary(const std::string& file, std::string& chunk) {
+  std::error_code ec;
+  std::vector<fs::path> dirs;
+  if (g_current && !g_current->dir.empty()) dirs.push_back(g_current->dir);
+  dirs.push_back(ScriptsDir());
+  for (const auto& sc : g_scripts)
+    if (!sc.dir.empty() && sc.enabled) dirs.push_back(sc.dir);
+  for (const auto& d : dirs) {
+    const fs::path p = d / "lib" / file;
+    if (fs::is_regular_file(p, ec)) {
+      chunk = "@" + (d == ScriptsDir() ? std::string() : d.filename().string() + "/") + "lib/" + file;
+      return p;
+    }
+  }
+  return {};
+}
+
+// require("name"): lib/name.lua (FindLibrary), run once with its own globals; returns what it
+// returns (or its globals table). Names are letters, digits, '_', '-' and '.', so nothing outside
+// lib/.
 int Require(lua_State* s) {
   const std::string name = luaL_checkstring(s, 1);
   if (name.empty() || name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.") !=
@@ -932,18 +1002,17 @@ int Require(lua_State* s) {
   luaL_getsubtable(s, LUA_REGISTRYINDEX, kLoaded);
   if (lua_getfield(s, -1, name.c_str()) != LUA_TNIL) return 1;
   lua_pop(s, 1);
-  const fs::path path = ScriptsDir() / "lib" / (name + ".lua");
+  std::string chunk;
+  const fs::path path = FindLibrary(name + ".lua", chunk);
   std::ifstream in(path, std::ios::binary);
-  if (!in) return luaL_error(s, "require: no library %s", path.string().c_str());
+  if (path.empty() || !in)
+    return luaL_error(s, "require: no library %s.lua (in the mod's lib folder, scripts/lib or another mod's lib)",
+                      name.c_str());
   std::stringstream text;
   text << in.rdbuf();
-  const std::string code = text.str(), chunk = "@lib/" + name + ".lua";
+  const std::string code = text.str();
   if (luaL_loadbufferx(s, code.data(), code.size(), chunk.c_str(), "t") != LUA_OK) return lua_error(s);
-  lua_newtable(s);  // its globals, falling through to the shared ones
-  lua_newtable(s);
-  lua_pushglobaltable(s);
-  lua_setfield(s, -2, "__index");
-  lua_setmetatable(s, -2);
+  PushNewEnv(s);  // its globals, falling through to the shared ones
   lua_pushvalue(s, -1);
   lua_setupvalue(s, -3, 1);  // _ENV
   lua_insert(s, -2);         // env below the chunk
@@ -1184,6 +1253,126 @@ void Watchdog(lua_State* s, lua_Debug*) {
   if (NowMs() - g_resume_start > 1000) luaL_error(s, "ran for over a second without wait()");
 }
 
+//--- sandbox: memory limit, text-only load, one set of globals per script -----------------------
+
+// Lua's allocations, counted. While a script runs (g_mem_enforce) growing past
+// gtav_scripts_memory_mb fails: Lua collects garbage and retries, then raises "not enough memory"
+// in that script, which stops only it. The host's own allocations (outside scripts) never fail.
+size_t g_mem = 0;
+bool g_mem_enforce = false;
+size_t MemLimit() { return size_t(std::max(16, REXCVAR_GET(gtav_scripts_memory_mb))) << 20; }
+void* Alloc(void*, void* ptr, size_t osize, size_t nsize) {
+  const size_t old = ptr ? osize : 0;
+  if (nsize == 0) {
+    std::free(ptr);
+    g_mem -= old;
+    return nullptr;
+  }
+  if (g_mem_enforce && nsize > old && g_mem - old + nsize > MemLimit()) return nullptr;
+  void* p = std::realloc(ptr, nsize);
+  if (p) g_mem = g_mem - old + nsize;
+  return p;
+}
+int Panic(lua_State* s) {
+  REXLOG_ERROR("[script] Lua error outside any script (the host's fault): {}", lua_tostring(s, -1) ? lua_tostring(s, -1) : "?");
+  return 0;
+}
+
+// load(chunk, name, mode, env): text only (precompiled chunks can break out of the sandbox), and a
+// chunk without an env gets the calling script's globals, not the shared ones.
+int SafeLoad(lua_State* s) {
+  const int given = lua_gettop(s);
+  lua_settop(s, 4);
+  lua_pushliteral(s, "t");
+  lua_replace(s, 3);
+  if (given < 4) {
+    if (g_current && g_current->env_ref != LUA_NOREF) lua_rawgeti(s, LUA_REGISTRYINDEX, g_current->env_ref);
+    else PushNewEnv(s);
+    lua_replace(s, 4);
+  }
+  lua_pushvalue(s, lua_upvalueindex(1));  // the base library's load
+  lua_insert(s, 1);
+  lua_call(s, 4, LUA_MULTRET);
+  return lua_gettop(s);
+}
+
+// Every table in the shared globals (string, math, N, PLAYER, key, sound, ...) is seen by a script
+// through its own read-through proxy, so a script that changes string.format or N only changes its
+// own copy: one mod can't break another. Proxies share one metatable per table (registry kProxies:
+// name -> metatable).
+constexpr const char* kProxies = "gtav.proxies";
+constexpr const char* kShared = "gtav.shared";
+int ProxyPairs(lua_State* s) {
+  lua_getglobal(s, "next");
+  lua_pushvalue(s, lua_upvalueindex(1));
+  lua_pushnil(s);
+  return 3;
+}
+void MakeProxies(lua_State* s) {
+  lua_newtable(s);
+  const int proxies = lua_gettop(s);
+  lua_pushglobaltable(s);
+  const int g = lua_gettop(s);
+  lua_pushnil(s);
+  while (lua_next(s, g)) {
+    if (lua_type(s, -2) == LUA_TSTRING && lua_istable(s, -1) && !lua_rawequal(s, -1, g)) {
+      const int table = lua_gettop(s);
+      lua_newtable(s);
+      lua_pushvalue(s, table);
+      lua_setfield(s, -2, "__index");
+      lua_pushboolean(s, 0);
+      lua_setfield(s, -2, "__metatable");
+      lua_pushvalue(s, table);
+      lua_pushcclosure(s, ProxyPairs, 1);
+      lua_setfield(s, -2, "__pairs");
+      lua_pushvalue(s, -3);  // name
+      lua_insert(s, -2);
+      lua_rawset(s, proxies);
+    }
+    lua_pop(s, 1);
+  }
+  lua_pop(s, 1);
+  lua_setfield(s, LUA_REGISTRYINDEX, kProxies);
+}
+// Pushes a new globals table for a script, library or console line: proxies of the shared tables,
+// _G (itself), shared (one table every script can write, to pass values between mods), and reads
+// of anything else fall through to the shared globals.
+void PushNewEnv(lua_State* s) {
+  lua_newtable(s);
+  const int env = lua_gettop(s);
+  lua_getfield(s, LUA_REGISTRYINDEX, kProxies);
+  const int proxies = lua_gettop(s);
+  if (lua_istable(s, proxies)) {
+    lua_pushnil(s);
+    while (lua_next(s, proxies)) {  // name, metatable
+      lua_newtable(s);
+      lua_insert(s, -2);
+      lua_setmetatable(s, -2);  // name, proxy
+      lua_pushvalue(s, -2);
+      lua_insert(s, -2);
+      lua_rawset(s, env);  // name
+    }
+  }
+  lua_pop(s, 1);
+  lua_newtable(s);
+  lua_pushglobaltable(s);
+  lua_setfield(s, -2, "__index");
+  lua_pushboolean(s, 0);
+  lua_setfield(s, -2, "__metatable");
+  lua_setmetatable(s, env);
+  lua_pushvalue(s, env);
+  lua_setfield(s, env, "_G");
+  lua_getfield(s, LUA_REGISTRYINDEX, kShared);
+  lua_setfield(s, env, "shared");
+}
+
+int GameMods(lua_State* s);  // (below, with the Mods page)
+
+int GameApi(lua_State* s) {
+  lua_pushinteger(s, kApiVersion);
+  return 1;
+}
+
 // ScriptHook V's native namespaces, so scripts written as PLAYER.PLAYER_PED_ID() run unchanged
 // (the namespace is only a label: commands are found by name).
 constexpr const char* kNamespaces[] = {
@@ -1196,8 +1385,10 @@ constexpr const char* kNamespaces[] = {
 };
 
 bool CreateState() {
-  L = luaL_newstate();
+  g_mem = 0;
+  L = lua_newstate(Alloc, nullptr);
   if (!L) return false;
+  lua_atpanic(L, Panic);
   const luaL_Reg libs[] = {{LUA_GNAME, luaopen_base},       {LUA_COLIBNAME, luaopen_coroutine},
                            {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
                            {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}};
@@ -1209,10 +1400,25 @@ bool CreateState() {
     lua_pushnil(L);
     lua_setglobal(L, unsafe);
   }
+  lua_getglobal(L, "load");
+  lua_pushcclosure(L, SafeLoad, 1);
+  lua_setglobal(L, "load");
+  lua_newtable(L);
+  lua_setfield(L, LUA_REGISTRYINDEX, kShared);
   luaL_newmetatable(L, kRefMeta);
   const luaL_Reg ref_methods[] = {{"int", RefInt}, {"float", RefFloat}, {"bool", RefBool}, {"vec", RefVec}, {nullptr, nullptr}};
   luaL_newlib(L, ref_methods);
   lua_setfield(L, -2, "__index");
+  lua_pushboolean(L, 0);  // getmetatable(ref) can't reach the shared methods
+  lua_setfield(L, -2, "__metatable");
+  lua_pop(L, 1);
+  // The same for strings: getmetatable("") would hand out the shared string library.
+  lua_pushliteral(L, "");
+  if (lua_getmetatable(L, -1)) {
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+    lua_pop(L, 1);
+  }
   lua_pop(L, 1);
 
   MakeNativeTable(L, "N", 'i');
@@ -1251,7 +1457,9 @@ bool CreateState() {
                                 {nullptr, nullptr}};
   luaL_newlib(L, world_lib);
   lua_setglobal(L, "world");
-  const luaL_Reg game_lib[] = {{"frame", GameFrame}, {"time", GameTime}, {"platform", GamePlatform}, {"host", GameHost}, {nullptr, nullptr}};
+  const luaL_Reg game_lib[] = {{"frame", GameFrame}, {"time", GameTime},     {"platform", GamePlatform},
+                               {"host", GameHost},   {"api", GameApi},       {"mods", GameMods},
+                               {nullptr, nullptr}};
   luaL_newlib(L, game_lib);
   lua_setglobal(L, "game");
   sound::Register(L, ScriptsDir() / "sounds");
@@ -1263,6 +1471,19 @@ bool CreateState() {
   lua_register(L, "script_name", ScriptName);
   lua_register(L, "require", Require);
   lua_sethook(L, Watchdog, LUA_MASKCOUNT, 100000);  // new coroutines inherit it
+  MakeProxies(L);  // last: every shared table is there now
+  // Command types (tools/scripts/gen_natives.py): native.sig for every command, before any script.
+  const fs::path sigs = ScriptsDir() / "lib" / "natives_sig.lua";
+  std::error_code ec;
+  if (REXCVAR_GET(gtav_scripts_auto_sigs) && fs::is_regular_file(sigs, ec)) {
+    g_resume_start = NowMs();  // (the watchdog)
+    if (luaL_loadfilex(L, sigs.string().c_str(), "t") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+      REXLOG_WARN("[script] lib/natives_sig.lua: {}", lua_tostring(L, -1));
+      lua_pop(L, 1);
+    } else {
+      REXLOG_INFO("[script] command types from lib/natives_sig.lua: {}", g_sigs.size());
+    }
+  }
   return true;
 }
 
@@ -1270,8 +1491,41 @@ bool CreateState() {
 
 void DropCursor(const Script& s);
 
+// Library hooks: a loaded library (require) may define __frame() (called once a frame before the
+// mods run) and __script_unloaded(id) (a mod stopped or reloads: drop what it registered). Errors
+// are logged; a hook can't wait().
+void CallLibraryHooks(const char* hook, const std::string* arg) {
+  if (lua_getfield(L, LUA_REGISTRYINDEX, kLoaded) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    return;
+  }
+  const int loaded = lua_gettop(L);
+  lua_pushnil(L);
+  while (lua_next(L, loaded)) {
+    if (lua_istable(L, -1)) {
+      if (lua_getfield(L, -1, hook) == LUA_TFUNCTION) {
+        if (arg) lua_pushstring(L, arg->c_str());
+        g_resume_start = NowMs();
+        g_mem_enforce = true;
+        const int status = lua_pcall(L, arg ? 1 : 0, 0, 0);
+        g_mem_enforce = false;
+        if (status != LUA_OK) {
+          REXLOG_ERROR("[script] library {} {}: {}", lua_tostring(L, -3) ? lua_tostring(L, -3) : "?", hook,
+                       lua_tostring(L, -1) ? lua_tostring(L, -1) : "?");
+          lua_pop(L, 1);
+        }
+      } else {
+        lua_pop(L, 1);
+      }
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
 void Unload(Script& s) {
   DropCursor(s);
+  if (s.co || s.env_ref != LUA_NOREF) CallLibraryHooks("__script_unloaded", &s.name);
   luaL_unref(L, LUA_REGISTRYINDEX, s.thread_ref);
   luaL_unref(L, LUA_REGISTRYINDEX, s.env_ref);
   s.thread_ref = s.env_ref = LUA_NOREF;
@@ -1293,48 +1547,107 @@ void DropCursor(const Script& s) {
   if (g_wants_cursor && g_cursor_owner == s.name) g_wants_cursor = false, g_cursor_owner.clear();
 }
 
+std::string FirstLine(const char* text) {
+  std::string t = text ? text : "(an error that is not a string)";
+  if (const size_t n = t.find('\n'); n != std::string::npos) t.resize(n);
+  if (t.size() > 200) t.resize(200);
+  return t;
+}
+
 void Fail(Script& s, const char* what) {
   DropCursor(s);
-  luaL_traceback(L, s.co, lua_tostring(s.co, -1), 0);
+  const char* msg = lua_tostring(s.co, -1);
+  s.error = FirstLine(msg);
+  luaL_traceback(L, s.co, msg, 0);
   REXLOG_ERROR("[script {}] {}: {}", s.name, what, lua_tostring(L, -1));
   lua_pop(L, 1);
   s.dead = true;
+  g_notices.push_back("~r~" + s.name + "~s~ stopped: " + s.error);
+}
+
+std::string Trim(const std::string& v) {
+  const size_t a = v.find_first_not_of(" \t\r\n"), b = v.find_last_not_of(" \t\r\n");
+  return a == std::string::npos ? std::string() : v.substr(a, b - a + 1);
+}
+std::string Lower(std::string v) {
+  std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  return v;
+}
+// "key = value" lines of an ini file (# and ; comments; [sections] ignored), keys in lower case.
+std::vector<std::pair<std::string, std::string>> ReadIni(const fs::path& path) {
+  std::vector<std::pair<std::string, std::string>> out;
+  std::ifstream in(path);
+  for (std::string line; std::getline(in, line) && out.size() < 256;) {
+    line = Trim(line);
+    if (line.empty() || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    out.emplace_back(Lower(Trim(line.substr(0, eq))), Trim(line.substr(eq + 1)));
+  }
+  return out;
+}
+
+// mod.ini: name, version, author, description, requires (mods that must run too, comma
+// separated), api (the host API version it needs), main (the file that runs; main.lua by default).
+void ReadModIni(Script& s) {
+  s.title = s.version = s.author = s.description = {};
+  s.depends.clear();
+  s.api = 1;
+  if (s.dir.empty()) return;
+  for (const auto& [k, v] : ReadIni(s.dir / "mod.ini")) {
+    if (k == "name" || k == "title") s.title = v;
+    else if (k == "version") s.version = v;
+    else if (k == "author") s.author = v;
+    else if (k == "description") s.description = v;
+    else if (k == "api") s.api = std::atoi(v.c_str());
+    else if (k == "requires") {
+      std::stringstream list(v);
+      for (std::string r; std::getline(list, r, ',');)
+        if (!(r = Trim(r)).empty()) s.depends.push_back(r);
+    }
+  }
 }
 
 void Load(Script& s) {
-  if (const Quarantined* q = QuarantineFor(s.name, s.path)) {
+  s.dead = true;
+  s.co = nullptr;
+  s.error.clear();
+  s.crashed = false;
+  if (!s.enabled) return;
+  if (!s.blocked.empty()) {
+    REXLOG_WARN("[script {}] not started: {}", s.name, s.blocked);
+    return;
+  }
+  if (const Quarantined* q = QuarantineFor(s.name, s.stamp)) {
     REXLOG_WARN("[script {}] disabled (it crashed the game in {}; see scripts/quarantine.txt)", s.name, q->command);
-    s.dead = true;
-    s.co = nullptr;
+    s.crashed = true;
+    s.error = "crashed the game in " + q->command;
     return;
   }
   s.co = lua_newthread(L);
   s.thread_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-  // Its own globals; reads fall through to the shared ones.
-  lua_newtable(L);
-  lua_newtable(L);
-  lua_pushglobaltable(L);
-  lua_setfield(L, -2, "__index");
-  lua_setmetatable(L, -2);
+  PushNewEnv(L);  // its own globals; reads fall through to the shared ones
   s.env_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   s.wake = 0, s.suspended = true, s.main_done = false, s.has_tick = false, s.dead = false;
   std::ifstream in(s.path, std::ios::binary);
   std::stringstream text;
   text << in.rdbuf();
   const std::string code = text.str();
-  const std::string chunk = "@" + s.name;
+  const std::string chunk = "@" + (s.dir.empty() ? s.name : s.name + "/" + s.path.filename().string());
   if (luaL_loadbufferx(s.co, code.data(), code.size(), chunk.c_str(), "t") != LUA_OK) {
+    s.error = FirstLine(lua_tostring(s.co, -1));
     REXLOG_ERROR("[script {}] does not load: {}", s.name, lua_tostring(s.co, -1));
+    g_notices.push_back("~r~" + s.name + "~s~ does not load: " + s.error);
     s.dead = true;
     return;
   }
   lua_rawgeti(s.co, LUA_REGISTRYINDEX, s.env_ref);
   lua_setupvalue(s.co, -2, 1);  // _ENV
-  REXLOG_INFO("[script {}] loaded", s.name);
+  REXLOG_INFO("[script {}] loaded{}{}", s.name, s.version.empty() ? "" : " v", s.version);
 }
 
 void Run(Script& s, double now) {
-  if (s.dead || now < s.wake) return;
+  if (s.dead || !s.co || now < s.wake) return;
   if (!s.suspended) {
     if (!s.has_tick) return;
     lua_rawgeti(s.co, LUA_REGISTRYINDEX, s.env_ref);
@@ -1343,8 +1656,13 @@ void Run(Script& s, double now) {
   }
   g_current = &s;
   g_resume_start = now;
+  sound::SetModDir(s.dir);
   int results = 0;
+  g_mem_enforce = true;
   const int status = lua_resume(s.co, L, 0, &results);
+  g_mem_enforce = false;
+  s.frame_ms += NowMs() - now;
+  sound::SetModDir({});
   g_current = nullptr;
   if (status == LUA_YIELD) {
     s.suspended = true;
@@ -1364,29 +1682,158 @@ void Run(Script& s, double now) {
   }
 }
 
-// The scripts folder against what is loaded: new and changed files are (re)loaded, removed ones
-// dropped.
-fs::file_time_type g_lib_mtime{};
+//--- finding mods --------------------------------------------------------------------------------
+// A mod is a single file scripts/x.lua, or a folder scripts/x/ with main.lua (or x.lua, or the file
+// mod.ini names) and, if it likes, lib/, sounds/ and mod.ini. lib, sounds, settings, types and
+// dot-folders are the host's.
+
+struct FoundMod {
+  std::string id, store;
+  fs::path entry, dir;
+};
+bool Reserved(const std::string& n) {
+  return n.empty() || n[0] == '.' || n == "lib" || n == "sounds" || n == "settings" || n == "types";
+}
+std::vector<FoundMod> Discover() {
+  std::vector<FoundMod> out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(ScriptsDir(), ec)) {
+    const fs::path& p = e.path();
+    const std::string file = p.filename().string();
+    if (p.extension() == ".lua" && e.is_regular_file(ec)) {
+      out.push_back({file, p.stem().string(), p, {}});
+    } else if (!Reserved(file) && e.is_directory(ec)) {
+      std::string main;
+      for (const auto& [k, v] : ReadIni(p / "mod.ini"))
+        if (k == "main" && fs::path(v).filename().string() == v) main = v;
+      for (const fs::path& c : {main.empty() ? fs::path() : p / main, p / "main.lua", p / (file + ".lua")}) {
+        if (!c.empty() && fs::is_regular_file(c, ec)) {
+          out.push_back({file, file, c, p});
+          break;
+        }
+      }
+    }
+    if (out.size() >= 256) break;
+  }
+  std::sort(out.begin(), out.end(), [](const FoundMod& a, const FoundMod& b) { return a.id < b.id; });
+  return out;
+}
+
+// scripts/mods.ini: "id = off" turns a mod off (the Mods page writes it; it can be edited by hand).
+std::vector<std::string> g_disabled;
+long long g_disabled_stamp = -1;
+fs::path ModsIniPath() { return ScriptsDir() / "mods.ini"; }
+bool IsDisabled(const std::string& id) {
+  return std::find(g_disabled.begin(), g_disabled.end(), id) != g_disabled.end();
+}
+void LoadDisabled() {
+  const long long stamp = MtimeOf(ModsIniPath());
+  if (stamp == g_disabled_stamp) return;
+  g_disabled_stamp = stamp;
+  g_disabled.clear();
+  for (const auto& [k, v] : ReadIni(ModsIniPath())) {
+    const std::string off = Lower(v);
+    if (off == "off" || off == "false" || off == "0" || off == "no") g_disabled.push_back(k);
+  }
+}
+void SaveDisabled() {
+  std::error_code ec;
+  fs::create_directories(ScriptsDir(), ec);
+  {
+    std::ofstream out(ModsIniPath(), std::ios::trunc);
+    out << "# Mods turned off (the settings menu's Mods page writes this file). Delete a line, or set it\n"
+           "# to on, to turn a mod back on.\n";
+    for (const auto& id : g_disabled) out << id << " = off\n";
+  }
+  g_disabled_stamp = MtimeOf(ModsIniPath());
+}
+
+// The mod a requires= entry names ("fuel" is the folder fuel or the file fuel.lua).
+Script* FindMod(const std::string& want) {
+  const std::string w = Lower(want);
+  for (auto& sc : g_scripts)
+    if (Lower(sc.name) == w || Lower(sc.store) == w) return &sc;
+  return nullptr;
+}
+
+// Why a mod can't start (it needs a newer host, or a mod that is missing, off or blocked itself).
+void UpdateBlocked() {
+  for (auto& sc : g_scripts) {
+    sc.blocked.clear();
+    if (sc.api > kApiVersion) sc.blocked = "needs a newer version of the game's mod support (api " + std::to_string(sc.api) + ")";
+  }
+  for (size_t pass = 0; pass < g_scripts.size(); pass++) {
+    bool changed = false;
+    for (auto& sc : g_scripts) {
+      if (!sc.blocked.empty()) continue;
+      for (const auto& r : sc.depends) {
+        const Script* dep = FindMod(r);
+        if (!dep || dep == &sc) sc.blocked = "needs the mod " + r;
+        else if (!dep->enabled) sc.blocked = "needs " + r + " (turned off)";
+        else if (!dep->blocked.empty()) sc.blocked = "needs " + r + " (" + r + " can't start)";
+        if (!sc.blocked.empty()) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+}
+
+// Run order: by id, a mod after the mods it requires.
+void OrderByRequires() {
+  std::vector<Script> ordered;
+  ordered.reserve(g_scripts.size());
+  std::vector<bool> placed(g_scripts.size(), false);
+  for (size_t round = 0; ordered.size() < g_scripts.size() && round <= g_scripts.size(); round++) {
+    for (size_t i = 0; i < g_scripts.size(); i++) {
+      if (placed[i]) continue;
+      bool ready = round == g_scripts.size();  // last round: a cycle, place the rest as they are
+      if (!ready) {
+        ready = true;
+        for (const auto& r : g_scripts[i].depends) {
+          const std::string w = Lower(r);
+          for (size_t j = 0; j < g_scripts.size() && ready; j++)
+            if (!placed[j] && j != i && (Lower(g_scripts[j].name) == w || Lower(g_scripts[j].store) == w)) ready = false;
+        }
+      }
+      if (ready) {
+        placed[i] = true;
+        ordered.push_back(std::move(g_scripts[i]));
+      }
+    }
+  }
+  g_scripts = std::move(ordered);
+}
+
+// The scripts folder against what is loaded: new and changed mods are (re)loaded, removed ones
+// dropped, mods turned on or off in mods.ini started or stopped.
+long long g_lib_stamp = -1;
 
 void Sync() {
   std::error_code ec;
-  // A changed library: forget loaded libraries and reload every script.
-  fs::file_time_type lib{};
-  for (const auto& e : fs::directory_iterator(ScriptsDir() / "lib", ec))
-    if (e.path().extension() == ".lua") lib = std::max(lib, e.last_write_time(ec));
-  if (lib != g_lib_mtime) {
-    if (g_lib_mtime != fs::file_time_type{}) REXLOG_INFO("[script] a library changed: reloading every script");
-    g_lib_mtime = lib;
+  LoadDisabled();
+  const std::vector<FoundMod> found = Discover();
+  // A changed library (scripts/lib or a mod's lib): forget loaded libraries and reload every mod.
+  long long lib = 0;
+  auto scan_lib = [&](const fs::path& d) {
+    for (const auto& e : fs::directory_iterator(d / "lib", ec))
+      if (e.path().extension() == ".lua") lib = std::max(lib, MtimeOf(e.path()));
+  };
+  scan_lib(ScriptsDir());
+  for (const auto& f : found)
+    if (!f.dir.empty()) scan_lib(f.dir);
+  if (lib != g_lib_stamp) {
+    if (g_lib_stamp != -1) REXLOG_INFO("[script] a library changed: reloading every mod");
+    g_lib_stamp = lib;
     lua_pushnil(L);
     lua_setfield(L, LUA_REGISTRYINDEX, kLoaded);
-    for (auto& sc : g_scripts) sc.mtime = {};
+    for (auto& sc : g_scripts) sc.stamp = -1;
   }
-  std::vector<std::pair<fs::path, fs::file_time_type>> files;
-  for (const auto& e : fs::directory_iterator(ScriptsDir(), ec))
-    if (e.is_regular_file(ec) && e.path().extension() == ".lua") files.emplace_back(e.path(), e.last_write_time(ec));
-  std::sort(files.begin(), files.end());
+  bool changed = false;
   for (auto it = g_scripts.begin(); it != g_scripts.end();) {
-    const bool kept = std::any_of(files.begin(), files.end(), [&](const auto& f) { return f.first == it->path; });
+    const bool kept = std::any_of(found.begin(), found.end(), [&](const FoundMod& f) { return f.id == it->name; });
     if (kept) {
       ++it;
       continue;
@@ -1394,29 +1841,270 @@ void Sync() {
     REXLOG_INFO("[script {}] removed", it->name);
     Unload(*it);
     it = g_scripts.erase(it);
+    changed = true;
   }
-  for (const auto& [path, mtime] : files) {
-    auto it = std::find_if(g_scripts.begin(), g_scripts.end(), [&](const Script& s) { return s.path == path; });
-    if (it != g_scripts.end() && it->mtime == mtime) continue;
+  std::vector<std::string> reload;
+  for (const auto& f : found) {
+    const long long stamp = ModStamp(f.dir.empty() ? f.entry : f.dir);
+    const bool enabled = !IsDisabled(f.id);
+    auto it = std::find_if(g_scripts.begin(), g_scripts.end(), [&](const Script& s) { return s.name == f.id; });
+    if (it != g_scripts.end() && it->stamp == stamp && it->path == f.entry && it->enabled == enabled) continue;
     if (it == g_scripts.end()) {
       g_scripts.push_back({});
       it = g_scripts.end() - 1;
-      it->path = path;
-      it->name = path.filename().string();
+      it->name = f.id;
     } else {
-      REXLOG_INFO("[script {}] changed: reloading", it->name);
+      if (it->enabled != enabled) REXLOG_INFO("[script {}] turned {}", it->name, enabled ? "on" : "off");
+      else if (it->stamp != -1) REXLOG_INFO("[script {}] changed: reloading", it->name);
       Unload(*it);
     }
-    it->mtime = mtime;
-    Load(*it);
+    it->store = f.store;
+    it->path = f.entry;
+    it->dir = f.dir;
+    it->stamp = stamp;
+    it->enabled = enabled;
+    ReadModIni(*it);
+    reload.push_back(f.id);
+    changed = true;
+  }
+  if (!changed) return;
+  std::vector<std::pair<std::string, std::string>> was;
+  for (const auto& sc : g_scripts) was.emplace_back(sc.name, sc.blocked);
+  UpdateBlocked();
+  OrderByRequires();
+  for (auto& sc : g_scripts) {
+    const auto w = std::find_if(was.begin(), was.end(), [&](const auto& p) { return p.first == sc.name; });
+    const bool block_changed = w != was.end() && w->second != sc.blocked;
+    if (std::find(reload.begin(), reload.end(), sc.name) == reload.end() && !block_changed) continue;
+    Unload(sc);
+    Load(sc);
   }
 }
 
-bool HasScripts() {
-  std::error_code ec;
-  for (const auto& e : fs::directory_iterator(ScriptsDir(), ec))
-    if (e.path().extension() == ".lua") return true;
-  return false;
+bool HasScripts() { return !Discover().empty(); }
+
+// Per-frame cost of each mod: an average, and the peak of the last ~5 s.
+void UpdateStats(double now) {
+  for (auto& sc : g_scripts) {
+    sc.avg_ms = sc.avg_ms * 0.95 + sc.frame_ms * 0.05;
+    sc.avg_calls = sc.avg_calls * 0.95 + sc.frame_calls * 0.05;
+    if (sc.frame_ms >= sc.peak_ms || now - sc.peak_at > 5000) sc.peak_ms = sc.frame_ms, sc.peak_at = now;
+    sc.frame_ms = 0;
+    sc.frame_calls = 0;
+  }
+}
+
+//--- console (the Mods page): a line runs as a coroutine in its own globals ------------------------
+
+Script g_console_script;
+std::deque<std::string> g_console;     // scrollback
+std::deque<std::string> g_eval_queue;  // lines waiting
+
+void ConsoleLine(std::string line) {
+  REXLOG_INFO("[script console] {}", line);
+  g_console.push_back(std::move(line));
+  while (g_console.size() > 300) g_console.pop_front();
+}
+int ConsolePrint(lua_State* s) {
+  std::string line;
+  for (int i = 1; i <= lua_gettop(s); i++) {
+    if (i > 1) line += "  ";
+    line += luaL_tolstring(s, i, nullptr);
+    lua_pop(s, 1);
+  }
+  ConsoleLine(line);
+  return 0;
+}
+
+void StartEval(const std::string& code) {
+  Script& c = g_console_script;
+  c.name = c.store = "console";
+  if (c.env_ref == LUA_NOREF) {
+    PushNewEnv(L);
+    lua_pushcfunction(L, ConsolePrint);
+    lua_setfield(L, -2, "print");
+    c.env_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  }
+  luaL_unref(L, LUA_REGISTRYINDEX, c.thread_ref);
+  c.co = lua_newthread(L);
+  c.thread_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+  ConsoleLine("> " + code);
+  // An expression shows its value ("return " first), a statement just runs.
+  const std::string expr = "return " + code;
+  if (luaL_loadbufferx(c.co, expr.data(), expr.size(), "=console", "t") != LUA_OK) {
+    lua_pop(c.co, 1);
+    if (luaL_loadbufferx(c.co, code.data(), code.size(), "=console", "t") != LUA_OK) {
+      ConsoleLine(std::string("error: ") + lua_tostring(c.co, -1));
+      lua_pop(c.co, 1);
+      c.co = nullptr;
+      return;
+    }
+  }
+  lua_rawgeti(c.co, LUA_REGISTRYINDEX, c.env_ref);
+  lua_setupvalue(c.co, -2, 1);  // _ENV
+  c.wake = 0;
+}
+
+void StepConsole(double now) {
+  Script& c = g_console_script;
+  if (!c.co) {
+    if (g_eval_queue.empty()) return;
+    const std::string code = std::move(g_eval_queue.front());
+    g_eval_queue.pop_front();
+    StartEval(code);
+    if (!c.co) return;
+  }
+  if (now < c.wake) return;
+  g_current = &c;
+  g_resume_start = now;
+  int results = 0;
+  g_mem_enforce = true;
+  const int status = lua_resume(c.co, L, 0, &results);
+  g_mem_enforce = false;
+  g_current = nullptr;
+  if (status == LUA_YIELD) {
+    c.wake = now + std::max(0.0, lua_tonumber(c.co, -1));
+    lua_pop(c.co, results);
+    return;
+  }
+  if (status == LUA_OK) {
+    std::string line;
+    for (int i = 1; i <= results; i++) {
+      if (i > 1) line += "  ";
+      line += luaL_tolstring(c.co, i, nullptr);
+      lua_pop(c.co, 1);
+    }
+    if (results > 0) ConsoleLine(line);
+  } else {
+    ConsoleLine("error: " + FirstLine(lua_tostring(c.co, -1)));
+  }
+  luaL_unref(L, LUA_REGISTRYINDEX, c.thread_ref);
+  c.thread_ref = LUA_NOREF;
+  c.co = nullptr;
+}
+
+//--- the Mods page: a snapshot for the menu, and its requests ------------------------------------
+
+std::mutex g_info_mutex;
+HostInfo g_info;
+std::atomic<bool> g_info_wanted{false};
+std::mutex g_request_mutex;
+std::vector<std::pair<Request, std::string>> g_requests;
+
+std::string StatusOf(const Script& sc, double now) {
+  if (!sc.enabled) return "off";
+  if (sc.crashed) return "crashed";
+  if (!sc.blocked.empty()) return sc.blocked;
+  if (sc.dead) return "stopped";
+  if (sc.main_done && !sc.has_tick && !sc.suspended) return "finished";
+  if (sc.suspended && sc.wake > now + 1000) return "waiting";
+  return "running";
+}
+
+// game.mods(): {id, title, version, status, error} for every mod (another mod's state, tests).
+int GameMods(lua_State* s) {
+  const double now = NowMs();
+  lua_createtable(s, int(g_scripts.size()), 0);
+  int i = 0;
+  for (const auto& sc : g_scripts) {
+    lua_createtable(s, 0, 5);
+    lua_pushstring(s, sc.name.c_str());
+    lua_setfield(s, -2, "id");
+    lua_pushstring(s, (sc.title.empty() ? sc.store : sc.title).c_str());
+    lua_setfield(s, -2, "title");
+    lua_pushstring(s, sc.version.c_str());
+    lua_setfield(s, -2, "version");
+    lua_pushstring(s, StatusOf(sc, now).c_str());
+    lua_setfield(s, -2, "status");
+    lua_pushstring(s, sc.error.c_str());
+    lua_setfield(s, -2, "error");
+    lua_rawseti(s, -2, ++i);
+  }
+  return 1;
+}
+
+void Publish(double now) {
+  HostInfo info;
+  info.active = true;
+  info.dir = ScriptsDir().string();
+  info.memory_kb = g_mem >> 10;
+  info.memory_limit_kb = MemLimit() >> 10;
+  for (const auto& sc : g_scripts) {
+    ModInfo m;
+    m.id = sc.name;
+    m.title = sc.title.empty() ? sc.store : sc.title;
+    m.version = sc.version, m.author = sc.author, m.description = sc.description;
+    m.enabled = sc.enabled;
+    m.folder = !sc.dir.empty();
+    m.error = sc.error;
+    m.avg_ms = sc.avg_ms, m.peak_ms = sc.peak_ms;
+    m.calls = uint32_t(sc.avg_calls + 0.5);
+    m.status = StatusOf(sc, now);
+    info.total_ms += sc.avg_ms;
+    info.mods.push_back(std::move(m));
+  }
+  info.console.assign(g_console.begin(), g_console.end());
+  std::lock_guard lock(g_info_mutex);
+  g_info = std::move(info);
+}
+
+void HandleRequests() {
+  std::vector<std::pair<Request, std::string>> requests;
+  {
+    std::lock_guard lock(g_request_mutex);
+    requests.swap(g_requests);
+  }
+  if (requests.empty()) return;
+  for (const auto& [request, arg] : requests) {
+    switch (request) {
+      case Request::kReloadAll:
+        REXLOG_INFO("[script] reloading every mod (Mods page)");
+        lua_pushnil(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, kLoaded);
+        for (auto& sc : g_scripts) sc.stamp = -1;
+        break;
+      case Request::kReload:
+        for (auto& sc : g_scripts)
+          if (sc.name == arg) sc.stamp = -1;
+        break;
+      case Request::kEnable:
+        g_disabled.erase(std::remove(g_disabled.begin(), g_disabled.end(), arg), g_disabled.end());
+        SaveDisabled();
+        break;
+      case Request::kDisable:
+        if (!IsDisabled(arg)) g_disabled.push_back(arg);
+        SaveDisabled();
+        break;
+      case Request::kClearQuarantine:
+        g_quarantine.clear();
+        SaveQuarantine();
+        for (auto& sc : g_scripts)
+          if (sc.crashed) sc.stamp = -1;
+        break;
+      case Request::kEval:
+        if (REXCVAR_GET(gtav_scripts_console) && g_eval_queue.size() < 32) g_eval_queue.push_back(arg);
+        break;
+      case Request::kClearConsole: g_console.clear(); break;
+    }
+  }
+  Sync();
+}
+
+// The settings menu is open: scripts see no keys, buttons or sticks (typing in the console doesn't
+// trigger mod hotkeys, and the menu's controller navigation doesn't drive mod menus).
+void SuppressInput() {
+  g_keys.fill(0);
+  g_buttons = 0;
+  g_wheel = 0;
+  g_pad = 0;
+  std::fill(std::begin(g_pad_axes), std::end(g_pad_axes), 0.0f);
+}
+
+void DumpNatives() {
+  const std::string path = gtav::native::LogPath("native_hashes.txt");
+  std::ofstream out(path, std::ios::trunc);
+  for (uint32_t h : AllHashes()) out << fmt::format("{:08X}\n", h);
+  REXLOG_INFO("[script] wrote {} command hashes to {}", gtav::script::NativeCount(), path);
 }
 
 }  // namespace
@@ -1557,29 +2245,56 @@ void OnScriptThread(PPCContext& ctx, uint8_t* base) {
   static bool synced = false;
   if (frame % 60 == 0 || !synced) Sync(), FlushStores();
   synced = true;
+  HandleRequests();
   PollKeys();
   ApplyInjected();
   PollMouse();
   PollPad();
+  if (gtav::native::menu::IsOpen()) SuppressInput();
+  if (REXCVAR_GET(gtav_scripts_dump_natives)) {
+    static bool dumped = false;
+    if (!dumped) DumpNatives();
+    dumped = true;
+  }
   const double now = NowMs();
-  if (!g_crash_notice.empty()) {
-    // The notice through the game's feed (a tiny chunk on the host's own command bindings).
-    lua_getglobal(L, "N");
+  // Notices (a mod stopped, or crashed the game last time) through the game's feed: a tiny chunk on
+  // the host's own command bindings. A few a frame.
+  for (int shown = 0; !g_notices.empty() && shown < 3; shown++) {
     if (luaL_loadstring(L, "local t = ... N.BEGIN_TEXT_COMMAND_THEFEED_POST('STRING') "
                            "for i = 1, #t, 99 do N.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME(t:sub(i, i + 98)) end "
                            "N.END_TEXT_COMMAND_THEFEED_POST_TICKER(true, true)") == LUA_OK) {
-      lua_pushstring(L, g_crash_notice.c_str());
+      lua_pushstring(L, g_notices.front().c_str());
+      g_resume_start = now;
       if (lua_pcall(L, 1, 0, 0) != LUA_OK) lua_pop(L, 1);
     } else {
       lua_pop(L, 1);
     }
-    lua_pop(L, 1);
-    g_crash_notice.clear();
+    g_notices.erase(g_notices.begin());
   }
+  CallLibraryHooks("__frame", nullptr);
   for (auto& s : g_scripts) Run(s, now);
+  StepConsole(now);
+  UpdateStats(now);
+  if (g_info_wanted.exchange(false)) Publish(now);
   sound::Update();
   g_ctx = nullptr;
   inside = false;
+}
+
+HostInfo Snapshot() {
+  g_info_wanted = true;
+  HostInfo copy;
+  {
+    std::lock_guard lock(g_info_mutex);
+    copy = g_info;
+  }
+  if (!copy.active) copy.dir = ScriptsDir().string();
+  return copy;
+}
+
+void Ask(Request request, const std::string& arg) {
+  std::lock_guard lock(g_request_mutex);
+  if (g_requests.size() < 64) g_requests.emplace_back(request, arg);
 }
 
 }  // namespace gtav::script

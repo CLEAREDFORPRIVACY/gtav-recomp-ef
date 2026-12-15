@@ -9,6 +9,7 @@
 
 #include "natives.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -113,9 +114,24 @@ size_t NativeCount() {
 }
 
 uint32_t HandlerAddress(uint32_t hash) {
+  // The map never changes once the scan is done (kReady is stored after it is filled): no lock
+  // on the per-command path then.
+  if (g_state.load(std::memory_order_acquire) == ScanState::kReady) {
+    const auto it = g_handlers.find(hash);
+    return it == g_handlers.end() ? 0 : it->second;
+  }
   std::lock_guard lock(g_mutex);
   const auto it = g_handlers.find(hash);
   return it == g_handlers.end() ? 0 : it->second;
+}
+
+std::vector<uint32_t> AllHashes() {
+  std::lock_guard lock(g_mutex);
+  std::vector<uint32_t> out;
+  out.reserve(g_handlers.size());
+  for (const auto& [hash, address] : g_handlers) out.push_back(hash);
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 Handler HandlerAt(uint8_t* base, uint32_t address) {

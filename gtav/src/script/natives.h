@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
@@ -43,6 +44,9 @@ size_t NativeCount();
 
 // The handler's guest address for a command hash, or 0 if this version of the game has none.
 uint32_t HandlerAddress(uint32_t hash);
+
+// Every command hash in the table, sorted (--gtav_scripts_dump_natives).
+std::vector<uint32_t> AllHashes();
 
 // The recompiled function for a guest address (the code table after the image).
 Handler HandlerAt(uint8_t* base, uint32_t address);

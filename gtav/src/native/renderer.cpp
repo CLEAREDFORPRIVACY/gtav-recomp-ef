@@ -463,8 +463,19 @@ class Renderer {
         if (wp == VK_RETURN) menu::OnKey(menu::Key::kEnter, down);
         if (wp == VK_SPACE) menu::OnKey(menu::Key::kSpace, down);
         if (wp == VK_TAB) menu::OnKey(menu::Key::kTab, down);
+        if (wp == VK_BACK) menu::OnKey(menu::Key::kBackspace, down);
+        if (wp == VK_DELETE) menu::OnKey(menu::Key::kDelete, down);
+        if (wp == VK_HOME) menu::OnKey(menu::Key::kHome, down);
+        if (wp == VK_END) menu::OnKey(menu::Key::kEnd, down);
         break;
       }
+      case WM_CHAR:  // typed text for the Mods page's console (printable characters only)
+        if (menu::WantsText() && wp >= 32 && wp != 127) {
+          char utf8[8] = {};
+          const wchar_t wc[2] = {wchar_t(wp), 0};
+          if (WideCharToMultiByte(CP_UTF8, 0, wc, 1, utf8, sizeof(utf8) - 1, nullptr, nullptr) > 0) menu::OnText(utf8);
+        }
+        break;
     }
     if (msg == WM_CLOSE) {  // the native window is the game window: closing it quits
       REXLOG_INFO("[native] window closed, exiting");
@@ -640,10 +651,15 @@ class Renderer {
           case SDL_SCANCODE_RETURN: menu::OnKey(menu::Key::kEnter, down); break;
           case SDL_SCANCODE_SPACE: menu::OnKey(menu::Key::kSpace, down); break;
           case SDL_SCANCODE_TAB: menu::OnKey(menu::Key::kTab, down); break;
+          case SDL_SCANCODE_BACKSPACE: menu::OnKey(menu::Key::kBackspace, down); break;
+          case SDL_SCANCODE_DELETE: menu::OnKey(menu::Key::kDelete, down); break;
+          case SDL_SCANCODE_HOME: menu::OnKey(menu::Key::kHome, down); break;
+          case SDL_SCANCODE_END: menu::OnKey(menu::Key::kEnd, down); break;
           default: break;
         }
         break;
       }
+      case SDL_EVENT_TEXT_INPUT: menu::OnText(e->text.text); break;  // the Mods page's console
       default: break;
     }
   }
@@ -757,6 +773,8 @@ class Renderer {
   }
   bool mouse_locked_ = false;
   static inline std::atomic<bool> mouse_lock_wanted_{false};
+  static inline std::atomic<bool> text_input_wanted_{false};
+  bool text_input_on_ = false;
   void UpdateMouseLock() {
     if (!window_ || REXCVAR_GET(gtav_native_hidden)) return;
     const bool look = rex::cvar::GetFlagByName("mnk_mode") == "true" && rex::cvar::GetFlagByName("mnk_mouse") == "true";
@@ -764,6 +782,18 @@ class Renderer {
     const bool script_cursor = gtav::script::WantsCursor();  // a Lua script's menu (script/lua_host.cpp)
     if (look) rex::input::mnk::SetMouseLookActive(!mouse_released_.load() && !script_cursor);
     const bool want = look && !menu::IsOpen() && !script_cursor && native_focused_ && !mouse_released_;
+    // The menu's console wants typed text: SDL sends text input events only while it is started.
+    if (const bool text = menu::WantsText(); text != text_input_on_) {
+      text_input_on_ = text;
+      text_input_wanted_ = text;
+      SDL_RunOnMainThread(
+          [](void* w) {
+            auto* window = static_cast<SDL_Window*>(w);
+            if (text_input_wanted_.load()) SDL_StartTextInput(window);
+            else SDL_StopTextInput(window);
+          },
+          window_, false);
+    }
     if (want == mouse_locked_) return;
     mouse_locked_ = want;
     mouse_lock_wanted_ = want;

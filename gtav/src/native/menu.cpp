@@ -9,6 +9,7 @@
 #include "shader_compiler.h"
 
 #include "paths.h"
+#include "../script/script.h"
 
 #include <imgui.h>
 #include <rex/cvar.h>
@@ -36,15 +37,17 @@ namespace gtav::native::menu {
 namespace {
 
 struct Input {
-  enum Type { kMove, kButton, kWheel, kKey } type;
+  enum Type { kMove, kButton, kWheel, kKey, kText } type;
   float x = 0, y = 0;
   int code = 0;
   bool down = false;
+  std::string text;
 };
 
 std::mutex g_input_mutex;
 std::vector<Input> g_input;
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_wants_text{false};
 bool g_controls_open = false;
 std::mutex g_notice_mutex;
 std::string g_notice;
@@ -215,8 +218,135 @@ ImGuiKey ToImGui(Key key) {
     case Key::kEnter: return ImGuiKey_Enter;
     case Key::kSpace: return ImGuiKey_Space;
     case Key::kTab: return ImGuiKey_Tab;
+    case Key::kBackspace: return ImGuiKey_Backspace;
+    case Key::kDelete: return ImGuiKey_Delete;
+    case Key::kHome: return ImGuiKey_Home;
+    case Key::kEnd: return ImGuiKey_End;
   }
   return ImGuiKey_None;
+}
+
+// The Mods page: every Lua mod in the scripts folder, its state and cost, on/off and reload, and a
+// console (desktop). The script host runs on the game's main thread: this reads its snapshot and
+// sends it requests (script/script.h).
+std::vector<std::string> g_console_history;
+int g_history_pos = -1;
+char g_console_input[512] = {};
+
+int ConsoleHistory(ImGuiInputTextCallbackData* data) {
+  if (data->EventFlag != ImGuiInputTextFlags_CallbackHistory || g_console_history.empty()) return 0;
+  const int n = int(g_console_history.size());
+  if (data->EventKey == ImGuiKey_UpArrow) g_history_pos = g_history_pos < 0 ? n - 1 : std::max(0, g_history_pos - 1);
+  else if (data->EventKey == ImGuiKey_DownArrow) g_history_pos = g_history_pos < 0 || g_history_pos + 1 >= n ? -1 : g_history_pos + 1;
+  data->DeleteChars(0, data->BufTextLen);
+  if (g_history_pos >= 0) data->InsertChars(0, g_console_history[size_t(g_history_pos)].c_str());
+  return 0;
+}
+
+bool BuildMods() {
+  bool changed = false;
+  const script::HostInfo info = script::Snapshot();
+  char header[64];
+  std::snprintf(header, sizeof(header), info.active ? "Mods (%zu)###mods" : "Mods###mods", info.mods.size());
+  if (!ImGui::CollapsingHeader(header)) return false;
+  bool on = GetBool("gtav_scripts");
+  if (ImGui::Checkbox("Run mods (Lua scripts)", &on)) SetBool("gtav_scripts", on);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Mods are Lua scripts in the folder below (docs/SCRIPTING.md).\n"
+                      "Off: they pause where they are, for this session (--gtav_scripts=false turns them off\n"
+                      "at start). Single mods are turned off with their own box, which is remembered.");
+  ImGui::TextWrapped("Folder: %s", info.dir.c_str());
+  if (!info.active) {
+    ImGui::TextWrapped("No mods running. A mod is a folder with main.lua (or one .lua file) in the folder above; "
+                       "the examples are in mods-examples next to the game. Mods start a few seconds after a "
+                       "save loads, and reload when their files change.");
+    return changed;
+  }
+  ImGui::Text("%.2f ms per frame   Lua memory %.1f / %zu MB", info.total_ms, info.memory_kb / 1024.0,
+              info.memory_limit_kb / 1024);
+  if (ImGui::Button("Reload all")) script::Ask(script::Request::kReloadAll);
+  ImGui::SameLine();
+  if (ImGui::Button("Retry crashed mods")) script::Ask(script::Request::kClearQuarantine);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("A mod that crashed the game is kept off (scripts/quarantine.txt) until its files change.\n"
+                      "This starts those mods again.");
+  for (const auto& m : info.mods) {
+    ImGui::PushID(m.id.c_str());
+    bool enabled = m.enabled;
+    if (ImGui::Checkbox("##on", &enabled)) script::Ask(enabled ? script::Request::kEnable : script::Request::kDisable, m.id);
+    ImGui::SameLine();
+    const bool bad = m.status == "stopped" || m.status == "crashed" || m.status.rfind("needs", 0) == 0;
+    const ImVec4 color = !m.enabled ? ImVec4(0.6f, 0.6f, 0.6f, 1.0f)
+                         : bad      ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f)
+                                    : ImVec4(0.55f, 0.9f, 0.55f, 1.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%s%s%s", m.title.c_str(), m.version.empty() ? "" : " ", m.version.c_str());
+    if (ImGui::IsItemHovered()) {
+      ImGui::BeginTooltip();
+      ImGui::Text("%s  (%s)", m.id.c_str(), m.folder ? "folder" : "single file");
+      if (!m.author.empty()) ImGui::Text("by %s", m.author.c_str());
+      if (!m.description.empty()) {
+        ImGui::PushTextWrapPos(420.0f * g_scale);
+        ImGui::TextUnformatted(m.description.c_str());
+        ImGui::PopTextWrapPos();
+      }
+      ImGui::Text("%.3f ms per frame (peak %.3f), %u script commands per frame", m.avg_ms, m.peak_ms, m.calls);
+      ImGui::EndTooltip();
+    }
+    ImGui::SameLine();
+    ImGui::TextColored(color, "%s", m.status.c_str());
+    if (m.enabled && m.status != "off") {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%.2f ms", m.avg_ms);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reload")) script::Ask(script::Request::kReload, m.id);
+    if (!m.error.empty() && m.enabled) {
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.5f, 1.0f));
+      ImGui::Indent();
+      ImGui::TextWrapped("%s", m.error.c_str());
+      ImGui::Unindent();
+      ImGui::PopStyleColor();
+    }
+    ImGui::PopID();
+  }
+#if !GTAV_MENU_PHONE
+  if (GetBool("gtav_scripts_console") && ImGui::TreeNode("Console")) {
+    ImGui::BeginChild("##console_out", ImVec2(0.0f, 170.0f * g_scale), true);
+    for (const auto& line : info.console) {
+      const bool error = line.rfind("error:", 0) == 0;
+      const bool input = line.rfind("> ", 0) == 0;
+      if (error) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.45f, 1.0f));
+      else if (input) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.8f, 1.0f, 1.0f));
+      ImGui::TextUnformatted(line.c_str());
+      if (error || input) ImGui::PopStyleColor();
+    }
+    static size_t shown = 0;
+    if (info.console.size() != shown) ImGui::SetScrollHereY(1.0f);  // new output: follow it
+    shown = info.console.size();
+    ImGui::EndChild();
+    ImGui::SetNextItemWidth(-70.0f * g_scale);
+    if (ImGui::InputTextWithHint("##eval", "Lua, e.g. N.SET_CLOCK_TIME(0, 0, 0)  (Enter runs it, Up/Down: history)",
+                                 g_console_input, sizeof(g_console_input),
+                                 ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
+                                 ConsoleHistory)) {
+      if (g_console_input[0]) {
+        script::Ask(script::Request::kEval, g_console_input);
+        if (g_console_history.empty() || g_console_history.back() != g_console_input)
+          g_console_history.emplace_back(g_console_input);
+        if (g_console_history.size() > 100) g_console_history.erase(g_console_history.begin());
+      }
+      g_console_input[0] = 0;
+      g_history_pos = -1;
+      ImGui::SetKeyboardFocusHere(-1);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) script::Ask(script::Request::kClearConsole);
+    ImGui::TextDisabled("Runs on the next game frame with the mods' API (wait() works). print() shows here.");
+    ImGui::TreePop();
+  }
+#endif
+  return changed;
 }
 
 void Build(uint32_t fps, double frame_ms) {
@@ -482,6 +612,7 @@ void Build(uint32_t fps, double frame_ms) {
   bug_report();
   ImGui::Columns(1);
   ImGui::Separator();
+  changed |= BuildMods();
   if (ImGui::CollapsingHeader("Advanced")) {
     accuracy();
     textures();
@@ -524,6 +655,8 @@ void Build(uint32_t fps, double frame_ms) {
         "Off: 5.1 goes to the device when it reports more than 2 channels (real surround systems).\n"
         "Takes effect the next time the game starts.");
   ImGui::Separator();
+  changed |= BuildMods();
+  ImGui::Separator();
   language();
   ImGui::Separator();
   shaders();
@@ -560,6 +693,10 @@ void OnMouseMove(float x, float y) { Push({Input::kMove, x, y}); }
 void OnMouseButton(int button, bool down) { Push({Input::kButton, 0, 0, button, down}); }
 void OnMouseWheel(float dy) { Push({Input::kWheel, 0, dy}); }
 void OnKey(Key key, bool down) { Push({Input::kKey, 0, 0, int(key), down}); }
+void OnText(const char* utf8) {
+  if (utf8 && *utf8) Push({Input::kText, 0, 0, 0, false, utf8});
+}
+bool WantsText() { return g_wants_text.load(std::memory_order_relaxed); }
 
 void TestSet(const std::string& name, const std::string& value) {
   REXLOG_INFO("[native] menu test: {} = {}", name, value);
@@ -644,6 +781,7 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
     }
     if (now < g_notice_until) notice = g_notice;
   }
+  if (!g_open) g_wants_text = false;
   if (!g_open && !touch_overlay && !pending_shaders && notice.empty()) return nullptr;
   EnsureContext(h);
   ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -659,6 +797,7 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
         case Input::kButton: io.AddMouseButtonEvent(in.code, in.down); break;
         case Input::kWheel: io.AddMouseWheelEvent(0.0f, in.y); break;
         case Input::kKey: io.AddKeyEvent(ToImGui(Key(in.code)), in.down); break;
+        case Input::kText: io.AddInputCharactersUTF8(in.text.c_str()); break;
       }
     }
     g_input.clear();
@@ -670,6 +809,7 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
   }
   ImGui::NewFrame();
   if (g_open) Build(fps, frame_ms);
+  g_wants_text = g_open && io.WantTextInput;
   if (touch_overlay) touch::Draw(ImGui::GetForegroundDrawList(), float(w), float(h));
   if (!notice.empty()) {
     ImDrawList* dl = ImGui::GetForegroundDrawList();

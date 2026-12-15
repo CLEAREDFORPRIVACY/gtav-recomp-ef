@@ -16,8 +16,12 @@ bool IsOpen();
 void OnMouseMove(float x, float y);
 void OnMouseButton(int button, bool down);
 void OnMouseWheel(float dy);
-enum class Key { kUp, kDown, kLeft, kRight, kEnter, kSpace, kTab };
+enum class Key { kUp, kDown, kLeft, kRight, kEnter, kSpace, kTab, kBackspace, kDelete, kHome, kEnd };
 void OnKey(Key key, bool down);
+// Typed text (UTF-8), for the Mods page's console.
+void OnText(const char* utf8);
+// A text field has the keyboard focus (the window should send text input). Any thread.
+bool WantsText();
 // A message shown on screen for `seconds` (any thread).
 void SetNotice(const std::string& text, double seconds);
 // F11 / Alt+Enter: flips gtav_fullscreen and saves it (the renderer applies it next frame).

@@ -47,6 +47,7 @@ struct Voice {
 };
 
 fs::path g_dir;
+fs::path g_mod_dir;  // the running mod's folder (SetModDir)
 SDL_AudioDeviceID g_device = 0;
 bool g_device_failed = false;
 std::map<std::string, std::shared_ptr<Clip>> g_clips;  // by file + effect
@@ -104,14 +105,17 @@ void Radio(Clip& c) {
 }
 
 std::shared_ptr<Clip> Load(const std::string& rel, bool radio, std::string& err) {
-  const std::string key = rel + (radio ? "|radio" : "");
-  if (auto it = g_clips.find(key); it != g_clips.end()) return it->second;
   const fs::path rp = fs::path(rel).lexically_normal();
   if (rp.is_absolute() || rel.empty() || rp.begin()->string() == "..") {
-    err = "sound paths are relative to scripts/sounds";
+    err = "sound paths are relative to the sounds folder";
     return nullptr;
   }
-  const fs::path path = g_dir / rp;
+  // The mod's own sounds/ folder first, then scripts/sounds.
+  std::error_code ec;
+  fs::path path = g_dir / rp;
+  if (!g_mod_dir.empty() && fs::is_regular_file(g_mod_dir / "sounds" / rp, ec)) path = g_mod_dir / "sounds" / rp;
+  const std::string key = path.string() + (radio ? "|radio" : "");
+  if (auto it = g_clips.find(key); it != g_clips.end()) return it->second;
   SDL_AudioSpec spec{};
   Uint8* buf = nullptr;
   Uint32 len = 0;
@@ -252,6 +256,8 @@ int Length(lua_State* L) {
 }
 
 }  // namespace
+
+void SetModDir(const fs::path& dir) { g_mod_dir = dir; }
 
 void Register(lua_State* L, const fs::path& dir) {
   g_dir = dir;
