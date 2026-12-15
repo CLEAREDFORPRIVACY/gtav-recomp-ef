@@ -1,6 +1,7 @@
 -- zombies_test.lua: drives the GTAZ zombies menu with injected keys and checks the results.
 -- Needs --gtav_scripts_test=true, zombies.lua in scripts/ and lib/zombies_shared.lua in scripts/lib/.
 -- Run it on its own (not together with fuel_test.lua / speedo_test.lua). Logs PASS/FAIL lines.
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 
 local Z = require("zombies_shared")
 local Menu = require("menu")

@@ -1,4 +1,5 @@
 -- Unattended test of Beat Patrol (--gtav_scripts_test=true).
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 local P = require("patrol_state")
 local function check(name, ok, detail) log((ok and "PASS " or "FAIL ") .. name .. (detail ~= nil and (": " .. tostring(detail)) or "")) end
 local function press(k, n) for _ = 1, n or 1 do key.inject(k, true) wait(0) wait(0) key.inject(k, false) wait(150) end end

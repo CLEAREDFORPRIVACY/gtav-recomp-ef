@@ -23,6 +23,7 @@ for t in $tests; do
   dir=$OUT/$t; rm -rf "$dir"; mkdir -p "$dir/scripts"
   # The standard libraries are built into the game; LIBS_FROM_DISK=1 tests tools/scripts/lib instead.
   [ "${LIBS_FROM_DISK:-0}" = 1 ] && mkdir -p "$dir/scripts/lib" && cp "$here"/lib/*.lua "$dir/scripts/lib/"
+  mkdir -p "$dir/scripts/lib" && cp "$here"/tests/lib/*.lua "$dir/scripts/lib/"
   flags=""
   pad=$dir/pad.txt; : > "$pad"
   case $t in

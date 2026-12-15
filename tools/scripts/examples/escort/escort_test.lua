@@ -1,6 +1,7 @@
 -- escort_test.lua: Escort's features, driven through its menu and functions and checked. Run alone
 -- (with escort.lua and lib/escort_shared.lua) and --gtav_scripts_test=true. Logs PASS/FAIL lines and
 -- "escort test done: N failure(s)".
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 local Menu = require("menu")
 local E = require("escort_shared")
 local failures = 0

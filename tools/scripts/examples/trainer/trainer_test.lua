@@ -1,6 +1,7 @@
 -- trainer_test.lua: drives the Mods Trainer's menu with keys and checks what each action does.
 -- Run alone (with trainer.lua and lib/trainer_shared.lua) and --gtav_scripts_test=true. Logs
 -- PASS/FAIL lines and "trainer test done: N failure(s)". DLC checks are skipped without the DLC.
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 local Menu = require("menu")
 local T = require("trainer_shared")
 local failures = 0

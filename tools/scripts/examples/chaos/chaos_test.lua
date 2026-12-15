@@ -5,6 +5,7 @@
 --   SKIP <id>: <reason>   a command or model this version of the game doesn't have
 -- The player is kept invincible except for the effects that are meant to kill (run last).
 -- The chaos mod (main.lua) pauses its own timer while this runs (they share the library's test_active flag).
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 
 local E = require("chaos_effects")
 

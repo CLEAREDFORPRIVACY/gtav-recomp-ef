@@ -1,6 +1,7 @@
 -- speedo_test.lua: drives the Speedometer menu with injected keys and checks the results.
 -- Needs --gtav_scripts_test=true, speedo.lua in scripts/ and lib/speedo_shared.lua in scripts/lib/.
 -- Run it on its own (not together with zombies_test.lua / fuel_test.lua). Logs PASS/FAIL lines.
+require("testkit").ready()  -- save loaded, and the runner has stopped pressing A (it selects in menus)
 
 local SP = require("speedo_shared")
 local Menu = require("menu")
