@@ -6,6 +6,7 @@
 #include "dlc_install.h"
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/content_manager.h>
@@ -82,13 +83,14 @@ void InstallDroppedPackages(const std::filesystem::path& user_data_root) {
        !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
     if (!it->is_regular_file(ec)) continue;
     const fs::path& pkg = it->path();
-    const std::string name = pkg.filename().string();
+    // UTF-8, not .string(): on Windows that throws for a name outside the system code page.
+    const std::string name = rex::path_to_utf8(pkg.filename());
     std::string why;
     if (!IsGameDlc(pkg, &why)) {
       REXLOG_INFO("[dlc] skipped {}: {}", name, why);
       continue;
     }
-    if (fs::is_directory(installed / name, ec) && fs::exists(headers / (name + ".header"), ec)) continue;
+    if (fs::is_directory(installed / pkg.filename(), ec) && fs::exists(headers / rex::to_path(name + ".header"), ec)) continue;
     REXLOG_INFO("[dlc] installing {}", name);
     const auto result = ks->content_manager()->InstallContent(pkg);
     if (result == 0) {
@@ -98,8 +100,8 @@ void InstallDroppedPackages(const std::filesystem::path& user_data_root) {
       ++failed;
       // A half-unpacked package would be mounted as if it were whole: remove it so the next start
       // tries again.
-      fs::remove_all(installed / name, ec);
-      fs::remove(headers / (name + ".header"), ec);
+      fs::remove_all(installed / pkg.filename(), ec);
+      fs::remove(headers / rex::to_path(name + ".header"), ec);
       REXLOG_ERROR("[dlc] couldn't install {} (error {:08X})", name, uint32_t(result));
     }
   }
