@@ -16,6 +16,9 @@ import sys
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mods_payload import add_mods  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]  # E:\gtav-native
 BUILD = REPO / "build-dll"
 SDK = Path(r"E:\gtav-rex\rexglue-sdk")
@@ -191,6 +194,8 @@ def main():
     lic = out / "LICENSES"
     for src, name in LICENSES:
         copy(src, lic / name)
+    # Lua mods: examples (off), scripts/README.txt next to gtav_fast.exe, editor stubs, Lua's license.
+    add_mods(out, out / "scripts" / "README.txt", lic)
     copy(llvm / "LICENSE.TXT", lic / "LLVM.txt")
     copy(Path(a.licenses) / "dxc-LICENSE.TXT", lic / "DirectXShaderCompiler.txt")
     for base, names, prefix in ((SDK / "thirdparty", SDK_THIRDPARTY, "sdk-"), (XR / "thirdparty", XR_THIRDPARTY, "xenosrecomp-")):

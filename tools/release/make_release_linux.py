@@ -26,6 +26,7 @@ import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mods_payload import add_mods  # noqa: E402
 from make_release import (FFMPEG_NOTICE, FORBIDDEN_EXT, MARKER, SDK_THIRDPARTY, XR_THIRDPARTY,  # noqa: E402
                           find_license, header_notice)
 
@@ -202,6 +203,8 @@ def main():
     lic = out / "LICENSES"
     for src, name in LICENSES:
         copy(src, lic / name)
+    # Lua mods: examples (off), scripts/README.txt next to gtav_fast, editor stubs, Lua's license.
+    add_mods(out, out / "scripts" / "README.txt", lic)
     copy(Path(a.licenses) / "LLVM.txt", lic / "LLVM.txt")
     copy(Path(a.licenses) / "DirectXShaderCompiler.txt", lic / "DirectXShaderCompiler.txt")
     for base, names, prefix in ((SDK / "thirdparty", SDK_THIRDPARTY, "sdk-"), (XR / "thirdparty", XR_THIRDPARTY, "xenosrecomp-")):

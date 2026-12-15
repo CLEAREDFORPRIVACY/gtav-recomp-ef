@@ -1,14 +1,25 @@
-# Lua scripts
+# Lua mods
 
-The game runs Lua 5.4 scripts from the `scripts` folder next to `gtav_fast` (or the folder in
-`gtav_scripts_dir`). They call the game's own script commands (natives), the way ScriptHook V mods
-do on PC. Turn them off with `--gtav_scripts=false`.
+The game runs Lua 5.4 mods from the `scripts` folder (or the folder in `gtav_scripts_dir`). They call
+the game's own script commands (natives), the way ScriptHook V mods do on PC. Turn them all off with
+`--gtav_scripts=false`, or one at a time on the settings menu's Mods page.
 
-- Every `.lua` file in the folder is a script. Each one runs as its own coroutine on the game's main
+Where the `scripts` folder is:
+
+| Platform | Folder |
+|---|---|
+| Windows, Linux | next to `gtav_fast` |
+| Mac | in the game folder picked in the setup window (next to its copy of `gtav_fast`) |
+| Android | `Android/data/<the app>/files/scripts` (`adb push`, or a file manager that opens `Android/data`) |
+| iPhone | the app's `Documents/scripts` (Files app, Finder file sharing) |
+
+- A mod is a folder `scripts/<mod>/` with `main.lua`, or a single file `scripts/<mod>.lua` (see
+  [Mod folders](#mod-folders-and-modini)). Each mod runs as its own coroutine on the game's main
   thread, once per frame, inside one of the game's script threads.
-- Scripts are reloaded when you save them, and new files start on their own (checked every second).
-- A script error is written to the log (`[script NAME] failed: ...` with a traceback) and stops only
-  that script.
+- Mods are reloaded when you save their files, and new mods start on their own (checked every
+  second).
+- A mod error is written to the log (`[script NAME] failed: ...` with a traceback), shown in the
+  game's feed and on the Mods page, and stops only that mod.
 - A script that runs for more than a second without `wait()` is stopped, so a mistake can't freeze
   the game.
 - If the game crashes inside a script command, the next start disables the script that called it
@@ -18,6 +29,77 @@ do on PC. Turn them off with `--gtav_scripts=false`.
 - Scripts can't touch files or run programs. They only get Lua's base, `coroutine`, `string`,
   `table`, `math` and `utf8` libraries, without `io`, `os`, `package` or `debug`. (`storage`
   keeps a few settings for them in one small file each, which they don't name.)
+- One mod can't break another: see [Sandbox and limits](#sandbox-and-limits).
+
+## Mod folders and mod.ini
+
+```
+scripts/
+  mymod/
+    main.lua        the mod (or mymod.lua, or the file mod.ini names with main = ...)
+    mod.ini         optional: name, version, author, ...
+    lib/            optional: the mod's libraries (require("x") finds lib/x.lua here first)
+    sounds/         optional: sound.play("x.wav") finds sounds/x.wav here first
+  single.lua        a single-file mod works too
+  lib/              libraries for every mod (a file here replaces a built-in one)
+  sounds/           sounds for every mod
+  settings/         storage files (written by the game)
+  mods.ini          mods turned off (written by the Mods page)
+  quarantine.txt    mods that crashed the game (written by the game)
+```
+
+`mod.ini` (every line optional):
+
+```ini
+name = My Mod
+version = 1.2
+author = me
+description = What it does, shown on the Mods page.
+requires = fuel, speedo   ; mods that must run too: they start first, and this one waits for them
+api = 2                   ; the host API version it needs (game.api()); an older game won't start it
+main = start.lua          ; the file that runs, if not main.lua
+```
+
+- A mod's id is its folder name (or the file name, `single.lua`); logs, `storage`, `script_name()`
+  and the Mods page use it.
+- A mod is reloaded when any `.lua` file in its folder, or its `mod.ini`, changes. A changed library
+  (any `lib/` folder) reloads every mod.
+- `require("name")` looks in the mod's own `lib/`, then `scripts/lib/`, then every other mod's
+  `lib/`, then the built-in libraries (`menu`, `query`, `shvdn`, `events`, `ui`: built into the
+  game, so a mod needs nothing else on any platform). A library is loaded once and shared by name:
+  two mods that require `fuel_shared` get the same table, which is how mods share state.
+- `scripts/mods.ini` lists mods that are turned off (`mymod = off`). The Mods page writes it; it can
+  also be edited by hand.
+
+## The Mods page and the console
+
+The settings menu (F1; controller RB + Back; phones: the Menu button) has a **Mods** section:
+
+- every mod with its state (`running`, `waiting`, `finished`, `stopped`, `crashed`, `off`, `needs
+  ...`), its time per frame, its last error, and (hovered) its description, author, peak time and
+  script commands per frame;
+- a box to turn each mod on or off (remembered in `mods.ini`), a Reload button per mod, Reload all,
+  Retry crashed mods (clears the quarantine), and Lua memory in use;
+- on computers, a **Lua console**: a line of Lua runs on the next game frame with the mods' API,
+  as its own coroutine (so `wait()` works); expressions show their value, `print()` shows here,
+  Up/Down go through the history. `--gtav_scripts_console=false` hides it.
+
+While the settings menu is open, mods see no keys, mouse buttons or controller input.
+
+## Sandbox and limits
+
+- Every mod (and library, and console line) has its own globals: `_G` is the mod's own table, and the
+  shared libraries (`string`, `math`, `N`, `PLAYER`, `key`, `sound`, ...) are seen through the mod's
+  own read-through copy. A mod that replaces `string.format` or `N.PLAYER_PED_ID` changes only its
+  own copy. `getmetatable("")` is locked.
+- `shared` is one table every mod can read and write, to pass values and functions between mods
+  (`shared.chaos_run = chaos_run`). Shared libraries and `events` do the same.
+- `load()` takes only Lua source (precompiled chunks can break out of a sandbox), and a loaded chunk
+  gets the calling mod's globals.
+- Lua memory for all mods together is capped (`--gtav_scripts_memory_mb`, 256 MB). The mod that
+  goes over gets a "not enough memory" error and stops; the others keep running.
+- A mod that runs for more than a second without `wait()` is stopped.
+- `tools/scripts/tests/sandbox_test.lua` checks all of this in the game.
 
 ## Example
 
@@ -120,7 +202,8 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
 | `mouse.down(b)`, `mouse.pressed(b)`, `mouse.released(b)` | `"left"`, `"right"`, `"middle"` (phones: a tap is `"left"`) |
 | `mouse.wheel()` | wheel movement this frame (+ up) |
 | `mouse.release()`, `mouse.capture()`, `mouse.is_free()` | show the system cursor instead of mouse look (a menu), and give it back |
-| `require(name)` | `scripts/lib/name.lua`, loaded once (`shvdn`, `menu`, ...) |
+| `require(name)` | a library, loaded once and shared by name: the mod's `lib/`, `scripts/lib/`, other mods' `lib/`, then built in (`shvdn`, `menu`, `query`, `events`, `ui`) |
+| `shared` | one table every mod can read and write (values and functions for other mods) |
 | `key.any()` | true while any key is held |
 | `key.inject(name, down)` | tests only (`--gtav_scripts_test=true`): press keys for scripts |
 | `pad.down(b)`, `pad.pressed(b)`, `pad.released(b)` | controller buttons: `"A"`, `"B"`, `"X"`, `"Y"`, `"LB"`, `"RB"`, `"LT"`, `"RT"`, `"Back"`, `"Start"`, `"LS"`, `"RS"`, `"Up"`, `"Down"`, `"Left"`, `"Right"` (the D-pad) |
@@ -133,11 +216,14 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
 | `world.peds()`, `world.vehicles()`, `world.objects()` | handles of every ped / vehicle / object in the loaded world (the game's pools; ~0.01 ms) |
 | `game.host()` | the long-lived game script the Lua scripts run inside this frame |
 | `game.platform()` | `"windows"`, `"linux"`, `"macos"`, `"ios"` or `"android"` (phones: touch only) |
-| `script_name()` | this script's file name |
+| `game.api()` | the host's API version (2: mod folders, `shared`, events, Mods page); `mod.ini` `api = N` asks for at least N |
+| `game.mods()` | every mod: `{id, title, version, status, error}` (is another mod running?) |
+| `script_name()` | this mod's id: its folder name, or its file name for a single-file mod |
 
 ## Sounds
 
-Scripts can play their own WAV files (any rate, 8/16/32-bit, mono or stereo) from `scripts/sounds`:
+Scripts can play their own WAV files (any rate, 8/16/32-bit, mono or stereo) from the mod's own
+`sounds/` folder or `scripts/sounds`:
 
 ```lua
 sound.play("mymod/hello.wav")                                         -- at once
@@ -155,6 +241,77 @@ if not sound.playing("radio") then ... end
 
 Sounds play next to the game's audio at the volume given: the game's volume settings and pause menu don't
 apply. To make WAVs on a Mac: `afconvert -f WAVE -d LEI16@22050 -c 1 in.m4a out.wav`.
+
+## Events: game events and messages between mods
+
+`require("events")` (built in) gives game events without polling, and messages between mods. Every
+mod gets the same library, so `emit` in one mod reaches handlers in all of them.
+
+```lua
+local events = require("events")
+events.on("vehicle_entered", function(veh, seat) log("got in", veh, "seat", seat) end)
+events.on("wanted_changed", function(level, before) if level > before then ... end end)
+events.on("fuel:empty", function(veh) ... end)  -- a message another mod emits
+events.emit("mymod:started", 1)                  -- every handler, in every mod, now
+```
+
+| Function | |
+|---|---|
+| `events.on(name, fn)` | a handler; returns a handle |
+| `events.once(name, fn)` | a handler that runs once |
+| `events.off(handle)` | removes it |
+| `events.emit(name, ...)` | calls every handler now; returns how many |
+| `events.count(name)` | handlers for an event |
+
+Built-in events, checked once a frame by the game (nothing to call from `tick`): `player_died`,
+`player_respawned (ped)`, `character_switched (ped, model, before)`, `vehicle_entered (veh, seat)`
+(seat -1 = driver), `vehicle_exited (veh)`, `wanted_changed (level, before)`, `weapon_changed (hash,
+before)`, `ped_spawned (ped)` and `vehicle_spawned (veh)` (every 10 frames, only while something
+listens), and `frame`. Handlers can't `wait()`; one that raises an error is logged and removed, and a
+mod's handlers go when it stops or reloads. Name your own events `mymod:something`.
+
+Libraries can hook the host the same way: a library table with `__frame()` is called once a frame
+before the mods run, and `__script_unloaded(id)` when a mod stops.
+
+## Drawing: ui
+
+`require("ui")` (built in) wraps the game's drawing and message commands. Draw calls last one frame:
+call them every frame from `tick`.
+
+| Function | |
+|---|---|
+| `ui.text(s, x, y, opts)` | text at x, y (0..1); `opts`: `scale`, `font`, `colour` {r,g,b,a}, `centre`, `right` (right-align to x), `wrap`, `outline`, `shadow` |
+| `ui.rect(x, y, w, h, colour)`, `ui.box(left, top, w, h, colour)` | filled rectangles (centred / from the top left) |
+| `ui.bar(label, value, x, y, opts)` | a labelled progress bar, value 0..1 |
+| `ui.notify(s, blink)` | a feed message above the map |
+| `ui.help(s, beep)` | the help box at the top left (call every frame to keep it) |
+| `ui.subtitle(s, ms)` | a subtitle at the bottom |
+| `ui.world_to_screen(x, y, z)` | screen x, y of a world position, or nil |
+| `ui.text3d(s, x, y, z, opts)` | text at a world position, smaller with distance |
+
+Text takes the game's colour codes (`~r~`, `~g~`, `~b~`, `~y~`, `~s~`).
+
+## Editor autocomplete
+
+`tools/scripts/types/` (in the release: `types/`) has [LuaLS](https://luals.github.io/) files for VS
+Code's Lua extension: `gtav_api.d.lua` (the host API) and `natives.d.lua` (the script commands this
+build has, by namespace). Add the folder to `"Lua.workspace.library"`.
+
+`natives.d.lua` is made by `tools/scripts/gen_natives.py` from the game's own command table
+(`--gtav_scripts_dump_natives=true` writes its hashes to `logs/native_hashes.txt`) and ScriptHook V
+.NET's command names (zlib license). It has names only: the public database with argument types has
+no license, so nothing made from it ships. For your own use, `gen_natives.py --nativedb natives.json`
+also writes typed stubs and `natives_sig.lua` (a `native.sig` for every command): put that in
+`scripts/lib/` and the game applies it before the mods (`--gtav_scripts_auto_sigs`).
+
+## Testing mods
+
+`tools/scripts/run_tests.sh RUNTIME_DIR INSTALL_DIR [test ...]` runs each test alone in the game
+(headless, muted, a save loaded by pressing A), with the mod it tests, and prints the PASS/FAIL
+lines. A test is a script that logs `PASS ...`/`FAIL ...` lines and finally `... test done: N
+failure(s)`; it runs with `--gtav_scripts_test=true`, so `key.inject` and `pad.inject` can press
+keys and buttons. Tests: each example, `sandbox` (the sandbox and limits), `libs` (events and ui) and
+`controller` (the pad and the controller menus).
 
 ## Things to know
 
@@ -269,10 +426,9 @@ Every menu made with `menu.lua` also works with a controller, with nothing to ad
 
 ## Examples
 
-`tools/scripts/examples/` has eight complete mods. Each folder's `X.lua` goes in `scripts/`, its
-`lib/*.lua` in `scripts/lib/` (with `tools/scripts/lib/*.lua`). `NOTES.md` says what was ported or
-changed, and `X_test.lua` is an unattended test (run it alone, with `--gtav_scripts_test=true`; it
-logs `PASS`/`FAIL` lines).
+`tools/scripts/examples/` (in the release: `mods-examples/`, all off) has eight complete mods. To
+install one, copy its folder into `scripts/`. `NOTES.md` says what was ported or changed, and
+`X_test.lua` is an unattended test (`run_tests.sh X`).
 
 | Mod | What it does | Keys | Based on |
 |---|---|---|---|

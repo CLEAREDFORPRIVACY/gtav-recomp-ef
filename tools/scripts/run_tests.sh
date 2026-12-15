@@ -5,9 +5,10 @@
 #   RUNTIME_DIR  folder with gtav_fast (or gtav) and its libraries
 #   INSTALL_DIR  an installed game: INSTALL_DIR/data/{game,user,update} (data/user with a save)
 #   test         an example (trainer, fuel, speedo, zombies, patrol, pursuit, escort, chaos),
-#                sandbox or controller; default: all of them
+#                sandbox, libs or controller; default: all of them
 #
-# Env: OUT (logs and the scripts folders; default ./script-tests), SPIRV_DIR (default
+# Env: OUT (logs and the scripts folders; default ./script-tests), LIBS_FROM_DISK=1 (use
+# tools/scripts/lib, not the game's built-in copies), SPIRV_DIR (default
 # RUNTIME_DIR/spirv), SECS (most seconds per test, 600), A_SECS (A pressed every 2 s for this long to
 # load the save, 150), EXTRA (more game flags). A test ends early when it logs "test done".
 set -u
@@ -15,18 +16,21 @@ rt=$(cd "$1" && pwd) inst=$(cd "$2" && pwd); shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$PWD/script-tests} SECS=${SECS:-600} A_SECS=${A_SECS:-150} SPIRV_DIR=${SPIRV_DIR:-$rt/spirv}
 exe=$rt/gtav_fast; [ -x "$exe" ] || exe=$rt/gtav
-tests=${*:-"trainer fuel speedo zombies patrol pursuit escort chaos sandbox controller"}
+tests=${*:-"sandbox libs trainer fuel speedo zombies patrol pursuit escort chaos controller"}
 mkdir -p "$OUT"
 total=0
 for t in $tests; do
-  dir=$OUT/$t; rm -rf "$dir"; mkdir -p "$dir/scripts/lib"
-  cp "$here"/lib/*.lua "$dir/scripts/lib/"
+  dir=$OUT/$t; rm -rf "$dir"; mkdir -p "$dir/scripts"
+  # The standard libraries are built into the game; LIBS_FROM_DISK=1 tests tools/scripts/lib instead.
+  [ "${LIBS_FROM_DISK:-0}" = 1 ] && mkdir -p "$dir/scripts/lib" && cp "$here"/lib/*.lua "$dir/scripts/lib/"
   flags=""
   pad=$dir/pad.txt; : > "$pad"
   case $t in
     sandbox)
       cp "$here/tests/sandbox_test.lua" "$here"/tests/sandbox/*.lua "$dir/scripts/"
       flags="--gtav_scripts_memory_mb=64" ;;
+    libs)
+      cp "$here/tests/libs_test.lua" "$dir/scripts/" ;;
     controller)
       cp "$here/tests/controller_test.lua" "$dir/scripts/"
       cp "$here/tests/input_rb.txt" "$pad"; A_SECS=0 ;;

@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mods_payload import add_mods  # noqa: E402
 from make_release import (FFMPEG_NOTICE, FORBIDDEN_EXT, MARKER, SDK_THIRDPARTY, XR_THIRDPARTY,  # noqa: E402
                           find_license, header_notice)
 
@@ -261,6 +262,9 @@ def main():
     copy(LIBUSB / "COPYING", lic / "third_party" / "libusb.txt")
     (lic / "third_party" / "FFmpeg-NOTICE.txt").write_text(FFMPEG_NOTICE_MACOS)
     copy(REPO / "tools" / "release" / "README_MACOS.txt", out / "README.txt")
+    # Lua mods: the examples (off) and editor stubs next to GTAV.app; mods go into the game folder's
+    # scripts/ (the README in mods-examples says so).
+    add_mods(out, out / "mods-examples" / "README.txt", lic)
     shutil.copytree(lic, app / "Contents" / "Resources" / "LICENSES")
 
     if not a.allow_newer_os:

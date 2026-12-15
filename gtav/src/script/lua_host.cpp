@@ -971,6 +971,8 @@ constexpr const char* kLoaded = "gtav.loaded";
 
 void PushNewEnv(lua_State* s);
 
+#include "script_libs.inc"  // kBuiltinLibs: tools/scripts/lib built into the game (gtav/CMakeLists.txt)
+
 // Where require("name") finds a library: the calling mod's own lib/ folder, then scripts/lib, then
 // the lib/ folder of every other mod. A library is loaded once and shared by name, so mods (and a
 // mod's test) can share state through one.
@@ -1002,15 +1004,22 @@ int Require(lua_State* s) {
   luaL_getsubtable(s, LUA_REGISTRYINDEX, kLoaded);
   if (lua_getfield(s, -1, name.c_str()) != LUA_TNIL) return 1;
   lua_pop(s, 1);
-  std::string chunk;
+  std::string chunk, code;
   const fs::path path = FindLibrary(name + ".lua", chunk);
-  std::ifstream in(path, std::ios::binary);
-  if (path.empty() || !in)
-    return luaL_error(s, "require: no library %s.lua (in the mod's lib folder, scripts/lib or another mod's lib)",
-                      name.c_str());
-  std::stringstream text;
-  text << in.rdbuf();
-  const std::string code = text.str();
+  if (std::ifstream in(path, std::ios::binary); !path.empty() && in) {
+    std::stringstream text;
+    text << in.rdbuf();
+    code = text.str();
+  } else {
+    // The standard libraries are built in (a file in scripts/lib replaces one).
+    const auto* lib = std::find_if(std::begin(kBuiltinLibs), std::end(kBuiltinLibs),
+                                   [&](const BuiltinLib& b) { return name == b.name; });
+    if (lib == std::end(kBuiltinLibs))
+      return luaL_error(s, "require: no library %s.lua (in the mod's lib folder, scripts/lib or another mod's lib)",
+                        name.c_str());
+    code.assign(reinterpret_cast<const char*>(lib->data), lib->size);
+    chunk = "@lib/" + name + ".lua";
+  }
   if (luaL_loadbufferx(s, code.data(), code.size(), chunk.c_str(), "t") != LUA_OK) return lua_error(s);
   PushNewEnv(s);  // its globals, falling through to the shared ones
   lua_pushvalue(s, -1);
@@ -2102,9 +2111,12 @@ void SuppressInput() {
 
 void DumpNatives() {
   const std::string path = gtav::native::LogPath("native_hashes.txt");
+  std::error_code ec;
+  fs::create_directories(fs::path(path).parent_path(), ec);
   std::ofstream out(path, std::ios::trunc);
   for (uint32_t h : AllHashes()) out << fmt::format("{:08X}\n", h);
-  REXLOG_INFO("[script] wrote {} command hashes to {}", gtav::script::NativeCount(), path);
+  if (!out) REXLOG_WARN("[script] couldn't write {}", path);
+  else REXLOG_INFO("[script] wrote {} command hashes to {}", gtav::script::NativeCount(), path);
 }
 
 }  // namespace

@@ -29,6 +29,7 @@ for your computer (Windows, Linux or macOS). Every package can also build the **
 - [What you need](#what-you-need)
 - [Windows](#windows) · [Linux](#linux) · [macOS](#macos)
 - [iPhone](#iphone) · [Android](#android)
+- [Mods (Lua)](#mods-lua)
 - [Performance](#performance)
 - [Troubleshooting](#troubleshooting)
 - [Building from source](#building-from-source)
@@ -93,6 +94,20 @@ from them.
   buttons. Saved to `controls.ini`.
 - **First launch**: the game's shaders are translated on your computer while it loads ("Preparing
   shaders" in the corner); later launches reuse them.
+
+## Mods (Lua)
+
+The game runs Lua mods that call its own script commands, like ScriptHook V mods on PC, on every
+platform (phones included):
+
+- A mod is a folder with `main.lua` (or one `.lua` file) in the `scripts` folder next to the game.
+  The release ships eight example mods, all off, in `mods-examples/`: copy one into `scripts/` (a
+  trainer, a speedometer, fuel, zombies, police duty, chases, bodyguards and Chaos Mod's effects).
+- The settings menu's **Mods** page lists every mod with its state, cost per frame and last error,
+  turns mods on and off, reloads them, and (on computers) has a Lua console.
+- Mods are sandboxed: no files or programs, a memory cap, a watchdog for endless loops, and one mod
+  can't break another. A mod that crashes the game is turned off at the next start.
+- Writing mods: [docs/SCRIPTING.md](docs/SCRIPTING.md). Editor autocomplete: `types/` in the release.
 
 ## Reporting bugs
 
@@ -309,8 +324,9 @@ an issue (without attaching the content) so it can be removed.
 
 Thanks to everyone who sent fixes, as pull requests or as diffs and findings in issues:
 
-- [@pm-rxtech](https://github.com/pm-rxtech): Mission Failed above 30 fps (game clock fraction), mouse release chord and
-  stealth fix, macOS wired Xbox controllers, radar zoom above 40 fps, XMPGetStatus frame sleep, late-session freezes
+- [@pm-rxtech](https://github.com/pm-rxtech): the Lua script host and the eight example mods, Mission Failed above 30 fps
+  (game clock fraction), mouse release chord and stealth fix, macOS wired Xbox controllers, radar zoom above 40 fps,
+  XMPGetStatus frame sleep, late-session freezes
 - [@akash-mondal](https://github.com/akash-mondal): horizon band (co-issued scalar reads in XenosRecomp), pipeline
   warm-up on Apple, phone anti-aliasing setting, held frames, colour constant range fix
 - [@Magg27](https://github.com/Magg27): character portraits (BC1 in RGBA16 targets), map exploration saved again
