@@ -34,6 +34,7 @@ for your computer (Windows, Linux or macOS). Every package can also build the **
 - [Building from source](#building-from-source)
 - [Repository layout](#repository-layout)
 - [Keeping it clean: rules for forks and downstream releases](#keeping-it-clean-rules-for-forks-and-downstream-releases)
+- [Contributors](#contributors)
 - [License and legal](#license-and-legal)
 
 ---
@@ -303,6 +304,26 @@ The process is described in [`docs/RELEASE_CLEANROOM.md`](docs/RELEASE_CLEANROOM
 
 If you find game content in this repository, in a release, or in a fork that links here, please open
 an issue (without attaching the content) so it can be removed.
+
+## Contributors
+
+Thanks to everyone who sent fixes, as pull requests or as diffs and findings in issues:
+
+- [@pm-rxtech](https://github.com/pm-rxtech): Mission Failed above 30 fps (game clock fraction), mouse release chord and
+  stealth fix, macOS wired Xbox controllers, radar zoom above 40 fps, XMPGetStatus frame sleep, late-session freezes
+- [@akash-mondal](https://github.com/akash-mondal): horizon band (co-issued scalar reads in XenosRecomp), pipeline
+  warm-up on Apple, phone anti-aliasing setting, held frames, colour constant range fix
+- [@Magg27](https://github.com/Magg27): character portraits (BC1 in RGBA16 targets), map exploration saved again
+- [@sgt-sahil1967](https://github.com/sgt-sahil1967): sun shadows, direct sunlight and rain (resolve endian, constant
+  bounds)
+- [@gsel001](https://github.com/gsel001): Retina-aware game window and launcher defaults on macOS
+- [@chernickov](https://github.com/chernickov): fullscreen toggling twice on macOS and Linux
+- [@link2hearth](https://github.com/link2hearth): ocean offset write-back (swimming surface, #105), phone sky tiles
+  (#94)
+- [@LLltirlec](https://github.com/LLltirlec), [@ChristianKurz](https://github.com/ChristianKurz) and many issue
+  reporters: diagnosis, logs and testing on hardware we don't have
+
+Pull requests are merged with their commits kept, so authors also show in GitHub's contributor list.
 
 ## License and legal
 
