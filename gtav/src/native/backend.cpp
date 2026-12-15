@@ -58,6 +58,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <cctype>
 #include <unordered_map>
 #include <unordered_set>
 #include <bit>
@@ -364,6 +365,10 @@ REXCVAR_DEFINE_STRING(gtav_native_fetch_range, "", "GTAV",
                       "Diagnostic: in-pass resolves only for this frame's candidates lo:hi (ordinal, hi exclusive)");
 REXCVAR_DEFINE_INT32(gtav_native_storage_max_texels, 640 * 360, "GTAV",
                      "Native renderer: in-pass/compute resolves only into destinations up to this many texels");
+REXCVAR_DEFINE_BOOL(gtav_native_compute_resolves_adreno8, true, "GTAV",
+                    "Android, Adreno 8xx: colour resolves as compute dispatches even with "
+                    "gtav_native_compute_resolves off (#133: the render-pass resolves left every surface out of "
+                    "the sun pitch black on an Adreno 850; the S23 FE's Adreno 740 is right without it and ~4 fps faster)");
 REXCVAR_DEFINE_BOOL(gtav_native_compute_resolves, false, "GTAV",
                     "Tile GPUs (Metal): colour resolves as compute dispatches instead of a render pass each "
                     "(slower on the M1: storage usage on the resolve textures costs more than the passes it saves)");
@@ -3077,7 +3082,21 @@ struct Backend::Impl {
       memory_pipeline = device->createComputePipeline(cp);
     }
     // Compute colour resolves (tile GPUs): see native_resolve_compute.comp and ComputeResolve.
-    if (tile_gpu && REXCVAR_GET(gtav_native_compute_resolves)) {
+    bool want_compute_resolves = REXCVAR_GET(gtav_native_compute_resolves);
+#ifdef __ANDROID__
+    {
+      // "Adreno (TM) 850": the 8xx generation (#133).
+      const std::string gpu = device->getDescription().name;
+      const size_t at = gpu.find("Adreno (TM) 8");
+      if (REXCVAR_GET(gtav_native_compute_resolves_adreno8) && at != std::string::npos &&
+          gpu.size() >= at + 15 && std::isdigit(uint8_t(gpu[at + 13])) && std::isdigit(uint8_t(gpu[at + 14])) &&
+          !want_compute_resolves) {
+        want_compute_resolves = true;
+        REXLOG_INFO("[native] {}: compute colour resolves (gtav_native_compute_resolves_adreno8)", gpu);
+      }
+    }
+#endif
+    if (tile_gpu && want_compute_resolves) {
       RenderDescriptorSetBuilder textures, dest;
       textures.begin();
       textures.addTexture(0, kTextureDescriptors);
