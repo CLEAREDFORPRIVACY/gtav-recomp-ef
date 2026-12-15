@@ -86,6 +86,9 @@ REXCVAR_DECLARE(bool, gtav_native_compile);
 REXCVAR_DECLARE(bool, gtav_native_flicker_catch);
 REXCVAR_DEFINE_BOOL(gtav_native_strict_dxt1_resolve, true, "GTAV",
                     "Reject incompatible resolved textures for DXT1 fetches");
+REXCVAR_DEFINE_BOOL(gtav_native_restamp_writebacks, true, "GTAV",
+                    "Small resolves copied back into guest memory are checked for CPU overwrites like the rest "
+                    "(#24, #89, #137: a headshot drawn on road decals after streaming reused its memory)");
 REXCVAR_DEFINE_BOOL(gtav_native_bc1_resolve, true, "GTAV",
                     "Character portraits (#23, #24): 16x16 RGBA16 resolves sampled as DXT1 are reinterpreted as BC1 blocks (desktop)");
 
@@ -2009,6 +2012,7 @@ struct Backend::Impl {
     uint32_t size = 0;
     uint64_t checked_frame = ~0ull;
     bool written_back = false;  // small resolves copied into guest memory (FrameComplete)
+    uint32_t pending_copies = 0;  // writebacks queued and not yet copied (restamped after each)
   };
   std::unordered_map<uint32_t, ResolveStamp> resolve_stamps;
   uint32_t stale_resolves_logged = 0;
@@ -6635,7 +6639,6 @@ struct Backend::Impl {
                               RenderBufferFlag::DEVICE_ADDRESSABLE));
       writeback_gpu = writeback_buffer->getDeviceAddress();
     }
-    resolve_stamps[address].written_back = true;
     if (defer_writebacks || (fetch_resolves && use_fetch_resolves)) {
       // Written at the end of the frame (FlushWritebacks) instead of a compute dispatch here: each
       // was a compute encoder between two render passes (~25 a frame, ~1.8 ms of GPU gaps on the
@@ -6664,6 +6667,9 @@ struct Backend::Impl {
     else
       WriteGuestLayout(list, r, g, writeback_buffer.get(), writeback_gpu + offset);
     writebacks.push_back({address, offset, g.size, map_r8});
+    auto& stamp = resolve_stamps[address];
+    stamp.written_back = true;  // not checked until the copy landed (FrameComplete restamps it)
+    stamp.pending_copies++;
   }
   struct PendingWriteback {
     ResolvedTexture* r;
@@ -7735,6 +7741,20 @@ void Backend::FrameComplete(uint32_t slot) {
           std::memcpy(guest, data + w.offset, w.size);
         }
         write_watch::Touch(w.address, w.size);  // a physical-view write: no fault to see it
+        // The guest bytes are the resolve now: stamp them, so a later CPU overwrite (streaming
+        // reuses this memory for a texture) forgets the resolve. Written-back resolves were never
+        // checked again: a character headshot (128x128) kept being drawn on road decals and hair
+        // streamed into its memory later (#24, #89, #137).
+        if (REXCVAR_GET(gtav_native_restamp_writebacks)) {
+          auto st = impl_->resolve_stamps.find(w.address);
+          if (st != impl_->resolve_stamps.end() && st->second.pending_copies) {
+            // Only the bytes written here: the neighbours of a 1x1 resolve are the CPU's.
+            st->second.size = uint32_t(std::min<uint64_t>(st->second.size, w.size));
+            st->second.hash = Impl::SampleGuest(w.address, st->second.size);
+            st->second.checked_frame = impl_->frame;
+            st->second.written_back = --st->second.pending_copies > 0;
+          }
+        }
       }
     p.writeback_buffer->unmap();
     p.writebacks.clear();
