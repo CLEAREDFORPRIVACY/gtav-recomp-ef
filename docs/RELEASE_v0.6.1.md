@@ -1,6 +1,6 @@
 # v0.6.1 build sheet (release candidate)
 
-Replaces v0.6.0-linux (drafted again: its APK could not translate shaders). Code at tag `v0.6.1` (33a4a1f)
+Replaces v0.6.0-linux (drafted again: its APK could not translate shaders). Code at tag `v0.6.1` (re-cut 12-14, see the draft's target)
 on `max-perf` (Android 0.6.1, versionCode 7). Built here: Linux package, APK, source archive.
 To build on the owner's machines: Windows zip, Mac zip / iPhone shell (shared fixes are in the
 same tag; the Windows launcher cross-compiles with clang-cl, ~/winsdk).
@@ -23,26 +23,29 @@ same tag; the Windows launcher cross-compiles with clang-cl, ~/winsdk).
 | SDK: too-few-cores warning once (#98, #111) | eb6587d | compiled; branch not reachable on this 20-thread laptop |
 | Texture budget in gtav_settings.ini, desktop (#98) | f6537dc | Linux: ini value 384 -> budget 384 MB |
 | Android tile variant `_tiles3`, no sky tiles (#94, @link2hearth); 6ef91c7 undone (it changed nothing: Android also needs GTAV_NATIVE_FETCH_RESOLVE=1); phone link retried on one thread | 33a4a1f | S23 FE: `_tiles3` made and used, sky normal, 41 fps; link retry not triggered in 3 builds since |
+| PRs merged 12-14: #135 XMPGetStatus sleep, #129 mouse release / stealth, #128 radar zoom, #97 + #102 cache retirement, #108 DLC install (+ UTF-8 file names), #117 iPhone free space, #103 macOS CI workflow, #90 vehicles 72/48 fps (#12) | max-perf merges | Linux: game reaches the world, renders, caches ~330 MB after 4 min; #108/#117/#129/#128 as tested by their authors (macOS); #117 iPhone shell **not compiled here** |
+| Android Adreno 8xx: compute colour resolves (#133) | 646beed | S23 FE (Adreno 740, not affected): off 48.3 / on 44.6 fps, picture right both ways, so 8xx only; **no Adreno 8xx here** |
+| Low-end PC preset (#98, #136) | 5696786 | compiled; the button was not clicked here (no input path in the headless test) |
 
 ## Linux package
 
-`gtav-recomp-linux-x64.tar.gz` 212,936,456 bytes, SHA-256
-`370d5c28f07223eb925badcf21ed4deccdd14d0070530f20de6bfdf722ea3690`; 811 files, 623 MB unpacked.
+`gtav-recomp-linux-x64.tar.gz` 212,962,396 bytes, SHA-256
+`96a073a102ebf9636763307e1a430d09d8f52f55cee8dd0af0fe2e3d73cfc077`; 811 files, 623 MB unpacked.
 Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged with
 `--compat --llvm build/llvm-19.1.5-rel --licenses dist/v0.5.0/licenses --ios dist/v0.5.0/ios
---android dist/v0.6.1/android --tar`. `ios/` is still the 0.5.0 iPhone shell (the Mac builds the
+--android dist/v0.6.1-rc3/android --tar`. `ios/` is still the 0.5.0 iPhone shell (the Mac builds the
 0.6.1 one).
 
 ## APK
 
-`GTAV.apk` 180,770,213 bytes, SHA-256
-`a83c38c7c74576d1010e846d0ddd8e0cd1d1e31acd81bdf71a6fe0340b2825dd`, versionCode 7 / 0.6.1
+`GTAV.apk` 180,835,749 bytes, SHA-256
+`ca8fdcb8900415bbc1beb104175d6f71e025b8aa3e0e4c815d9450e4e1fb4af5`, versionCode 7 / 0.6.1
 (`build/android-dll` at the tag, `make_shell.sh`).
 
 ## Source
 
-`gtav-recomp-src-v0.6.1.tar.xz` 134,322,944 bytes, SHA-256
-`4c07a3508693240214a4f68f73d81bce49ad218a8d350862a9466d29a016959b`
+`gtav-recomp-src-v0.6.1.tar.xz` 134,331,892 bytes, SHA-256
+`a4600bbf70605e203b58cdb0e77f554f3580614966d04b1aa89e5353afbddc04`
 (`make_source_archive.sh ... v0.6.1 rexglue-sdk thirdparty/XenosRecomp thirdparty/plume`).
 
 ## Checks
@@ -74,6 +77,9 @@ Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged 
   final APK installed over the previous build on the S23 FE, game rebuilt and linked first try,
   0 shader failures; Linux update over the previous RC: rebuilt in 175 s, bank renders; scans of
   the package and the APK PASS, 0 failing; GLIBC 2.35 at most.
+- **Re-cut 12-14 (merged PRs, #133, Low-end PC preset):** build ids exactly `v0.6.1`; an APK of the same
+  code (before the notes commit) installed over the previous RC on the S23 FE, game rebuilt on the phone (codegen matches,
+  541 s), city at 46 fps; package scan PASS, 0 failing.
 - **Performance:** no change on desktop hot paths (the mouse claim runs every 50 ms on Windows
   only; the writeback adds one format case). Phones run in-pass resolves again, as 0.5.0 did.
 

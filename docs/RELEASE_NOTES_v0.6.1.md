@@ -140,6 +140,6 @@ New installs are the same as 0.5.0 (see its
 
 | file | SHA-256 |
 |---|---|
-| `gtav-recomp-linux-x64.tar.gz` | `370d5c28f07223eb925badcf21ed4deccdd14d0070530f20de6bfdf722ea3690` |
-| `GTAV.apk` | `a83c38c7c74576d1010e846d0ddd8e0cd1d1e31acd81bdf71a6fe0340b2825dd` |
-| `gtav-recomp-src-v0.6.1.tar.xz` | `4c07a3508693240214a4f68f73d81bce49ad218a8d350862a9466d29a016959b` |
+| `gtav-recomp-linux-x64.tar.gz` | `96a073a102ebf9636763307e1a430d09d8f52f55cee8dd0af0fe2e3d73cfc077` |
+| `GTAV.apk` | `ca8fdcb8900415bbc1beb104175d6f71e025b8aa3e0e4c815d9450e4e1fb4af5` |
+| `gtav-recomp-src-v0.6.1.tar.xz` | `a4600bbf70605e203b58cdb0e77f554f3580614966d04b1aa89e5353afbddc04` |
