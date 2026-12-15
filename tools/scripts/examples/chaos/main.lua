@@ -3,7 +3,7 @@
 --
 -- Every INTERVAL seconds a random effect starts. I starts the next one now.
 -- Effects live in lib/chaos_effects.lua; chaos_run("effect_id") starts one by id (also from other
--- scripts: chaos_run is put in the shared globals, and require("chaos_effects").start does the same).
+-- mods: chaos_run is put in `shared`, the table every mod shares, and require("chaos_effects").start does the same).
 
 --- settings ------------------------------------------------------------------------------------
 local INTERVAL = 30        -- seconds between effects
@@ -25,7 +25,7 @@ function chaos_run(id)
   if status == "ok" and NOTIFY then S.UI.Notify("~b~Chaos:~s~ " .. E.by_id[id].name) end
   return status, msg
 end
-_G.chaos_run = chaos_run  -- shared globals: other scripts can call it too
+shared.chaos_run = chaos_run  -- the table every mod shares: other mods can call it too
 E.chaos_run = chaos_run
 
 local function dispatch()

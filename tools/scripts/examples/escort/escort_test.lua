@@ -11,7 +11,7 @@ end
 local function press(k) key.inject(k, true) wait(0) wait(0) key.inject(k, false) wait(150) end
 local function me() return N.PLAYER_PED_ID() end
 local function close()
-  for _ = 1, 20 do if Menu.Active() ~= "escort.lua" then return end press(E.config.menu_key) wait(200) end
+  for _ = 1, 20 do if Menu.Active() ~= "escort" then return end press(E.config.menu_key) wait(200) end
 end
 local function menu_action(label, steps)
   close()

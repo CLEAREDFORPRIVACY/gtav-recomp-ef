@@ -35,11 +35,11 @@ local function wait_for(cond, ms)
 end
 local function me() return N.PLAYER_PED_ID() end
 local function open_menu()
-  if Menu.Active() ~= "fuel.lua" then press(F.settings.menu_key) end
-  return Menu.Active() == "fuel.lua"
+  if Menu.Active() ~= "fuel" then press(F.settings.menu_key) end
+  return Menu.Active() == "fuel"
 end
 local function close_menu()
-  if Menu.Active() == "fuel.lua" then press(F.settings.menu_key) end
+  if Menu.Active() == "fuel" then press(F.settings.menu_key) end
 end
 -- Main menu items (fuel.lua): 1 Mod enabled, 2 Refuel here, 3 Refuel with jerry can, 4 Fuel time,
 -- 5 Refueling, 6 Navigation, 7 Money, 8 Low fuel, 9 Fuel bar, 10 Stations, 11 Touch button.

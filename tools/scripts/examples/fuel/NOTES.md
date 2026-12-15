@@ -1,4 +1,4 @@
-# LeFix Simple Fuel -> fuel.lua
+# LeFix Simple Fuel -> the fuel mod
 
 Port of LeFix Simple Fuel (C++, ScriptHook V). Source: https://github.com/ikt32/gta5-simplefuel
 
@@ -6,7 +6,7 @@ Port of LeFix Simple Fuel (C++, ScriptHook V). Source: https://github.com/ikt32/
 Simple Fuel is GPL-3.0, and so is this port (a derivative work). The changes are listed below.
 
 ## Install / run
-- `fuel.lua` -> `scripts/`, `lib/fuel_shared.lua` -> `scripts/lib/` (needed by the test and by
+- copy the `fuel` folder into `scripts/` (its `lib/fuel_shared.lua` comes with it) (needed by the test and by
   speedo.lua's fuel gauge; fuel.lua also runs without it).
 - F2 opens the menu. In a car at a station: Space (INPUT_VEH_HANDBRAKE, the original's control) or menu
   "Refuel here". On foot with the jerry can facing a car: hold E (INPUT_CONTEXT) or menu "Refuel with jerry can".

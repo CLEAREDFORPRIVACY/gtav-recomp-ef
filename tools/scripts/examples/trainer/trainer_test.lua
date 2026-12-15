@@ -16,7 +16,7 @@ local function me() return N.PLAYER_PED_ID() end
 -- it is closed, and always open from the main menu.
 local function close()
   for _ = 1, 20 do
-    if Menu.Active() ~= "trainer.lua" then return end
+    if Menu.Active() ~= "trainer" then return end
     press(T.config.menu_key)
     wait(200)
   end
@@ -24,7 +24,7 @@ end
 local function open_main()
   close()
   press(T.config.menu_key)
-  return Menu.Active() == "trainer.lua"
+  return Menu.Active() == "trainer"
 end
 local function goto_label(m, label)
   for i, it in ipairs(m.items) do

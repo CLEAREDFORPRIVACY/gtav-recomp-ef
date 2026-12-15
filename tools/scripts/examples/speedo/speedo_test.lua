@@ -35,11 +35,11 @@ local function wait_for(cond, ms)
 end
 local function me() return N.PLAYER_PED_ID() end
 local function open_menu()
-  if Menu.Active() ~= "speedo.lua" then press(SP.settings.menu_key) end
-  return Menu.Active() == "speedo.lua"
+  if Menu.Active() ~= "speedo" then press(SP.settings.menu_key) end
+  return Menu.Active() == "speedo"
 end
 local function close_menu()
-  if Menu.Active() == "speedo.lua" then press(SP.settings.menu_key) end
+  if Menu.Active() == "speedo" then press(SP.settings.menu_key) end
 end
 -- Main menu (speedo.lua): 1 Mod enabled, 2 Units, 3 Speed factor, 4 Toggle HUD, 5 Features,
 -- 6 Visual, 7 Placement, 8 Touch button. Units: 1 Road ... Placement: 1 Size, 2 Position X, 3 Y.

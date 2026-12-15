@@ -4,7 +4,7 @@ An original police-duty mod for the Lua host, written for this project: the code
 and design are its own. It follows the general shape of the police-duty genre (go on duty, calls,
 traffic stops, pursuits, arrests) but uses no code, text or assets from other police mods.
 
-Install: `beat_patrol.lua` goes in `scripts/` and `lib/patrol_state.lua` in `scripts/lib/`.
+Install: copy the `patrol` folder into `scripts/`.
 `patrol_test.lua` is the unattended test, which needs `--gtav_scripts_test=true`.
 
 What's in (MVP):

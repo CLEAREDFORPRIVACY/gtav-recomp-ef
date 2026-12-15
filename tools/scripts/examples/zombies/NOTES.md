@@ -7,7 +7,7 @@ GTAZ is MIT, Copyright (c) 2026 Ruus Hardy (McThizzin). The full MIT notice is k
 `zombies.lua`; keep it there if this file is shared.
 
 ## Install / run
-- `zombies.lua` -> `scripts/`, `lib/zombies_shared.lua` -> `scripts/lib/` (optional for play, required by the test).
+- copy the `zombies` folder into `scripts/` (its `lib/zombies_shared.lua` comes with it) (optional for play, required by the test).
 - O opens the menu (GTAZ's default F10 takes screenshots in this build). Mouse/touch work in the menu;
   phones: set `touch_button = true` (or toggle "Touch button (Z)" in World & HUD) for an on-screen "Z" button.
 - Test: `zombies_test.lua` -> `scripts/`, run with `--gtav_scripts_test=true`, alone (not with the

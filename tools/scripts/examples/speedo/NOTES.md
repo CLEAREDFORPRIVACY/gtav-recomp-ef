@@ -1,4 +1,4 @@
-# LeFix Speedometer -> speedo.lua
+# LeFix Speedometer -> the speedo mod
 
 Speed HUD based on LeFix Speedometer (C++, ScriptHook V). Source: https://github.com/ikt32/gta5-speedometer
 
@@ -6,7 +6,7 @@ Speed HUD based on LeFix Speedometer (C++, ScriptHook V). Source: https://github
 LeFix Speedometer is GPL-3.0, and so is this port (a derivative work). The changes are listed below.
 
 ## Install / run
-- `speedo.lua` -> `scripts/`, `lib/speedo_shared.lua` -> `scripts/lib/` (test hooks). With fuel.lua and
+- copy the `speedo` folder into `scripts/` (its `lib/speedo_shared.lua` comes with it) (test hooks). With fuel.lua and
   `lib/fuel_shared.lua` installed it also shows a fuel gauge.
 - F3 opens the menu. Phones: "Touch button (S)" or `touch_button = true`.
 - Test: `speedo_test.lua` -> `scripts/`, `--gtav_scripts_test=true`, run alone.

@@ -2,7 +2,7 @@
 
 An original bodyguard mod written for this project.
 
-Install: `escort.lua` in `scripts/`, `lib/escort_shared.lua` in `scripts/lib/`. J opens the menu; on
+Install: copy the `escort` folder into `scripts/`. J opens the menu; on
 a controller it is in the Mods menu (RB + D-pad Right).
 
 - **Hire** up to 7 guards: choose the team (bodyguards, SWAT, marines, Merryweather, Families) and

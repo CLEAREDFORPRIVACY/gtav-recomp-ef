@@ -3,7 +3,7 @@
 An original police-chase mod written for this project. It adds to the game's own police instead of
 replacing them.
 
-Install: `pursuit.lua` in `scripts/`, `lib/pursuit_shared.lua` in `scripts/lib/`. K opens the menu;
+Install: copy the `pursuit` folder into `scripts/`. K opens the menu;
 on a controller it is in the Mods menu (RB + D-pad Right). Every feature can be turned off there
 (saved).
 

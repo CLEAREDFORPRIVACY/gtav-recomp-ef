@@ -52,11 +52,11 @@ local function nearest_zombie()
   return best, rec, bd
 end
 local function open_menu()
-  if Menu.Active() ~= "zombies.lua" then press(Z.settings and Z.settings.menu_key or "O") end
-  return Menu.Active() == "zombies.lua"
+  if Menu.Active() ~= "zombies" then press(Z.settings and Z.settings.menu_key or "O") end
+  return Menu.Active() == "zombies"
 end
 local function close_menu()
-  if Menu.Active() == "zombies.lua" then press(Z.settings.menu_key) end
+  if Menu.Active() == "zombies" then press(Z.settings.menu_key) end
 end
 
 wait(8000)

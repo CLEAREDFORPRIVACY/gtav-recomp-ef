@@ -19,18 +19,18 @@ The changes from the original are listed under "How it differs from Chaos Mod" b
 
 | File | Goes to | |
 |---|---|---|
-| `chaos.lua` | `scripts/` | the mod: timer, random pick, notification, timer bar, active-effect list |
-| `lib/chaos_effects.lua` | `scripts/lib/` | every effect, plus the runner (start/tick/stop, pcall, skip detection) |
-| `chaos_test.lua` | `scripts/` (only for a test run) | unattended test, `--gtav_scripts_test=true` |
+| `main.lua` | `scripts/chaos/` | the mod: timer, random pick, notification, timer bar, active-effect list |
+| `lib/chaos_effects.lua` | `scripts/chaos/lib/` | every effect, plus the runner (start/tick/stop, pcall, skip detection) |
+| `chaos_test.lua` | `scripts/` (only for a test run; `tools/scripts/run_tests.sh`) | unattended test, `--gtav_scripts_test=true` |
 
 `scripts/lib/shvdn.lua` must be there too (for the notification and drawing helpers).
 
-- **I** starts the next effect now. Settings (interval, durations, key) are at the top of `chaos.lua`.
-- `chaos_run("effect_id")` starts an effect by id. It's a global of `chaos.lua` and is also put in
-  the shared globals (`_G.chaos_run`), so other scripts can call it while `chaos.lua` runs. Without
-  `chaos.lua`, `require("chaos_effects").start(id)` does the same (then call `.update()` every frame).
-- `require()` returns the same library table to every script, so `chaos.lua` and `chaos_test.lua`
-  share the active-effect list; the test sets `test_active` and `chaos.lua` pauses its timer.
+- **I** starts the next effect now. Settings (interval, durations, key) are at the top of `main.lua`.
+- `chaos_run("effect_id")` starts an effect by id. It's a global of the mod and is also put in
+  `shared` (`shared.chaos_run`), the table every mod shares, so other mods can call it while Chaos
+  runs. Without the mod, `require("chaos_effects").start(id)` does the same (then call `.update()` every frame).
+- `require()` returns the same library table to every script, so the mod and `chaos_test.lua`
+  share the active-effect list; the test sets `test_active` and the mod pauses its timer.
 
 ## How it differs from Chaos Mod
 

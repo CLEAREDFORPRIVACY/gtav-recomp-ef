@@ -4,7 +4,7 @@
 --   FAIL <id>: <error>    an error in start/tick/stop (the error says which)
 --   SKIP <id>: <reason>   a command or model this version of the game doesn't have
 -- The player is kept invincible except for the effects that are meant to kill (run last).
--- chaos.lua pauses its own timer while this runs (they share the library's test_active flag).
+-- The chaos mod (main.lua) pauses its own timer while this runs (they share the library's test_active flag).
 
 local E = require("chaos_effects")
 
@@ -96,10 +96,10 @@ reset_world(false)
 E.stop_all()
 E.test_active = false
 
--- chaos.lua itself: the shared chaos_run global and the I key.
-if type(_G.chaos_run) == "function" then
+-- The chaos mod (main.lua) itself: shared.chaos_run and the I key.
+if type(shared.chaos_run) == "function" then
   local before = E.started_count or 0
-  local st = _G.chaos_run("time_morning")
+  local st = shared.chaos_run("time_morning")
   result((st == "ok" and (E.started_count or 0) > before) and "PASS" or "FAIL", "chaos_run global", st)
   wait(500)
   before = E.started_count or 0
@@ -109,7 +109,7 @@ if type(_G.chaos_run) == "function" then
   result(now_count > before and "PASS" or "FAIL", "I starts the next effect", E.last_started)
   E.stop_all()
 else
-  result("SKIP", "chaos_run global", "chaos.lua is not running")
+  result("SKIP", "chaos_run global", "the chaos mod is not running")
 end
 
 log(string.format("chaos test done: %d passed, %d failed, %d skipped", counts.ok, counts.fail, counts.skip))

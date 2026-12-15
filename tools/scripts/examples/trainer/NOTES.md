@@ -3,7 +3,7 @@
 An original trainer written for this project, as an example of a bigger menu-driven mod: nested
 menus, lists, toggles saved with `storage`, and the controller support every `menu.lua` menu gets.
 
-Install: `trainer.lua` in `scripts/`, `lib/trainer_shared.lua` in `scripts/lib/`. F4 opens it; on a
+Install: copy the `trainer` folder into `scripts/`. F4 opens it; on a
 controller it is in the Mods menu (RB + D-pad Right).
 
 - **Player:** heal, armour, clear or set the wanted level; invincible, never wanted, fast run and
