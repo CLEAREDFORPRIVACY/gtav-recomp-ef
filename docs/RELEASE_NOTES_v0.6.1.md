@@ -74,6 +74,28 @@ New installs are the same as 0.5.0 (see its
   minute; now once (#98, #111).
 - **Linux / Steam Deck: the game window no longer freezes with "not responding"** and no keyboard
   or controller input (#84): the game no longer draws to the runtime's hidden window.
+- **Faster on slow CPUs: a 1 ms wait removed from every frame** (#135, thanks @pm-rxtech). The
+  game waited on it once a frame; on a Mac's efficiency cores that was +27-49% fps and smoother
+  play.
+- **Low-end PC preset** in the settings menu (Esc), next to *Best image* and *Max performance*:
+  960x540 (from the next start), 30 fps and a smaller texture cache, for 4-core laptops with
+  8 GB (#98, #136).
+- **Cars no longer run ~50% fast at ~60 fps (#12):** in vehicles the frame limiter now runs at 72
+  fps, or 48 while the game can't hold 72, never near 60 where the handling speeds up. On by
+  default (*30 fps in vehicles* in the menu; thanks @akash-mondal, #90).
+- **Android, Adreno 8xx (Snapdragon 8 Elite and newer): surfaces out of the sun no longer render
+  black** (#133, found by @ChristianKurz): those GPUs now resolve with compute shaders.
+- **No more freezes every few minutes late in a session** (#97, thanks @pm-rxtech): the buffer
+  and texture caches released thousands of objects at once (up to half a second each time); now a
+  few per frame. Cached textures are also retired earlier and in small batches (#102, thanks
+  @LLltirlec).
+- **Radar stays zoomed in above 40 fps** after a cutscene or getting into a car (GPS line far too
+  wide until a pause): fixed (#128, thanks @pm-rxtech).
+- **Mac / Linux: releasing the mouse** (Control+Command / Ctrl+Super) no longer puts the player in
+  stealth (#129, thanks @pm-rxtech).
+- **DLC:** your own Xbox 360 DLC packages copied into `data/dlc` (single files or the console's
+  whole `545408A7/00000002` folder) are installed at the next start (#108, thanks @pm-rxtech).
+- **iPhone setup** measures free space the way iOS reports it (#117, thanks @samgoldsteinm).
 
 ## From 0.6.0 (now on every platform)
 
