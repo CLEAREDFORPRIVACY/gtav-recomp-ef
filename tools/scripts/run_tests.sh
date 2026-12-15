@@ -42,6 +42,9 @@ for t in $tests; do
       cp "$here/examples/$t"/*_test.lua "$dir/scripts/" ;;
   esac
   s=5; while [ $s -lt "$A_SECS" ]; do echo "$s 0.15 1000 0 0 0 0 0 0" >> "$pad"; s=$((s + 2)); done
+  # An input script loops over its length (the end of its last step): a last empty step a day away
+  # keeps the A presses from coming back while a test drives a menu (A selects in mod menus).
+  [ "$A_SECS" -gt 0 ] && echo "86400 0.1 0 0 0 0 0 0 0" >> "$pad"
   log=$dir/game.log
   for f in /dev/shm/xenia_memory_*; do [ -e "$f" ] && ! fuser -s "$f" 2>/dev/null && rm -f "$f"; done
   echo "== $t"
