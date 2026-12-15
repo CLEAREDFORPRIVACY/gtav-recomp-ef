@@ -79,7 +79,9 @@ Compat container (`tools/release/compat/build.sh`, build id `v0.6.1`), packaged 
   the package and the APK PASS, 0 failing; GLIBC 2.35 at most.
 - **Re-cut 12-14 (merged PRs, #133, Low-end PC preset):** build ids exactly `v0.6.1`; an APK of the same
   code (before the notes commit) installed over the previous RC on the S23 FE, game rebuilt on the phone (codegen matches,
-  541 s), city at 46 fps; package scan PASS, 0 failing.
+  541 s), city at 46 fps; package and APK scans PASS, 0 failing; final tarball unpacked over the previous RC
+  (Toshiba `gtav-install-0610`): new-version rebuild without discs (433 s at 3 jobs), game reaches
+  the bank (1,021 draws).
 - **Performance:** no change on desktop hot paths (the mouse claim runs every 50 ms on Windows
   only; the writeback adds one format case). Phones run in-pass resolves again, as 0.5.0 did.
 
