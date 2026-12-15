@@ -346,13 +346,11 @@ target_link_libraries(gtav PRIVATE plume)
 
 # Lua 5.4 for the script host (src/script). Compiled as C++, so a script error unwinds through the
 # C++ glue (exceptions) instead of longjmp-ing over it. Only the libraries the host opens are built
-# (no io, os, package or debug). GTAV_LUA_DIR: a local Lua source tree; otherwise the tag is fetched.
-set(GTAV_LUA_DIR "" CACHE PATH "Lua 5.4 source tree (empty: fetch it)")
+# (no io, os, package or debug). The sources are vendored in thirdparty/lua (5.4.7, MIT, unmodified)
+# so every build is offline and reproducible; GTAV_LUA_DIR overrides them with another tree.
+set(GTAV_LUA_DIR "" CACHE PATH "Lua 5.4 source tree (empty: thirdparty/lua)")
 if(NOT GTAV_LUA_DIR)
-    include(FetchContent)
-    FetchContent_Declare(gtav_lua_src GIT_REPOSITORY https://github.com/lua/lua.git GIT_TAG v5.4.7 GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(gtav_lua_src)
-    set(GTAV_LUA_DIR ${gtav_lua_src_SOURCE_DIR})
+    set(GTAV_LUA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lua)
 endif()
 set(GTAV_LUA_SOURCES lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
     lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lcorolib lmathlib lstrlib ltablib lutf8lib)
