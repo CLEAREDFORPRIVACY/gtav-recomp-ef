@@ -139,11 +139,21 @@ local function hold()
     end
   end
 end
+local target_group  -- ESCORT_TARGET (made on the first attack order)
 local function attack(target)
   if target == 0 or not Nb.DOES_ENTITY_EXIST(target) or not Nb.IS_ENTITY_A_PED(target) then return 0 end
-  -- Group members ignore an order against someone neutral: make the target hostile to the player
-  -- (the game's own HATES_PLAYER group), so the guards treat it as an enemy too.
-  N.SET_PED_RELATIONSHIP_GROUP_HASH(target, joaat("HATES_PLAYER"))
+  -- Group members ignore an order against someone neutral. The guards are in the player's
+  -- relationship group, so put the target in our own group that the player's group hates both ways
+  -- (the game's HATES_PLAYER group only hates the player: the player's side stays neutral to it).
+  if not target_group then
+    local ref = native.ref()
+    N.ADD_RELATIONSHIP_GROUP("ESCORT_TARGET", ref)
+    target_group = ref:int()
+  end
+  local mine = N.GET_PED_RELATIONSHIP_GROUP_HASH(N.PLAYER_PED_ID())
+  N.SET_RELATIONSHIP_BETWEEN_GROUPS(5, mine, target_group)   -- 5: hate
+  N.SET_RELATIONSHIP_BETWEEN_GROUPS(5, target_group, mine)
+  N.SET_PED_RELATIONSHIP_GROUP_HASH(target, target_group)
   local n = 0
   for _, g in ipairs(guards) do
     if Nb.DOES_ENTITY_EXIST(g.ped) and not Nb.IS_ENTITY_DEAD(g.ped) and g.ped ~= target then

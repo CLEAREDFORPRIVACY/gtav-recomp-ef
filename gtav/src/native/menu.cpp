@@ -243,12 +243,92 @@ int ConsoleHistory(ImGuiInputTextCallbackData* data) {
   return 0;
 }
 
+// Debug captures of the menu without a window (headless test runs): GTAV_MENU_SHOT_DIR=<folder>
+// opens the menu GTAV_MENU_SHOT_OPEN seconds after start (default 90) with the Mods section and
+// its console open, runs GTAV_MENU_SHOT_EVAL in the console once, 20 s later sends the page's
+// requests in GTAV_MENU_SHOT_ASK ("disable:id,enable:id,reload:id,reload_all"), and writes the menu (on black)
+// as menu_<n>.ppm every GTAV_MENU_SHOT_SECS seconds (default 10), drawn on the CPU from ImGui's
+// draw lists. Unset (always, outside tests): nothing of this runs.
+const char* ShotDir() {
+  static const char* dir = std::getenv("GTAV_MENU_SHOT_DIR");
+  return dir && *dir ? dir : nullptr;
+}
+double EnvSeconds(const char* name, double fallback) {
+  const char* v = std::getenv(name);
+  return v && *v ? std::atof(v) : fallback;
+}
+void WriteMenuShot(const ImDrawData* data, const char* dir) {
+  static int n = 0;
+  const int w = int(data->DisplaySize.x), h = int(data->DisplaySize.y);
+  if (w <= 0 || h <= 0) return;
+  unsigned char* atlas;
+  int aw, ah;
+  ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&atlas, &aw, &ah);
+  std::vector<float> rgb(size_t(w) * h * 3, 0.0f);
+  for (int l = 0; l < data->CmdListsCount; l++) {
+    const ImDrawList* list = data->CmdLists[l];
+    for (const ImDrawCmd& cmd : list->CmdBuffer) {
+      if (cmd.UserCallback) continue;
+      const int cx0 = std::max(0, int(cmd.ClipRect.x - data->DisplayPos.x));
+      const int cy0 = std::max(0, int(cmd.ClipRect.y - data->DisplayPos.y));
+      const int cx1 = std::min(w, int(cmd.ClipRect.z - data->DisplayPos.x));
+      const int cy1 = std::min(h, int(cmd.ClipRect.w - data->DisplayPos.y));
+      for (unsigned i = 0; i + 2 < cmd.ElemCount; i += 3) {
+        const ImDrawVert* v[3];
+        for (int k = 0; k < 3; k++) v[k] = &list->VtxBuffer[cmd.VtxOffset + list->IdxBuffer[cmd.IdxOffset + i + k]];
+        const float x0 = v[0]->pos.x - data->DisplayPos.x, y0 = v[0]->pos.y - data->DisplayPos.y;
+        const float x1 = v[1]->pos.x - data->DisplayPos.x, y1 = v[1]->pos.y - data->DisplayPos.y;
+        const float x2 = v[2]->pos.x - data->DisplayPos.x, y2 = v[2]->pos.y - data->DisplayPos.y;
+        const float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (std::fabs(area) < 1e-6f) continue;
+        const int bx0 = std::max(cx0, int(std::floor(std::min({x0, x1, x2}))));
+        const int by0 = std::max(cy0, int(std::floor(std::min({y0, y1, y2}))));
+        const int bx1 = std::min(cx1, int(std::ceil(std::max({x0, x1, x2}))));
+        const int by1 = std::min(cy1, int(std::ceil(std::max({y0, y1, y2}))));
+        for (int y = by0; y < by1; y++) {
+          for (int x = bx0; x < bx1; x++) {
+            const float px = x + 0.5f, py = y + 0.5f;
+            const float b0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) / area;
+            const float b1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) / area;
+            const float b2 = 1.0f - b0 - b1;
+            if (b0 < 0 || b1 < 0 || b2 < 0) continue;
+            const float u = b0 * v[0]->uv.x + b1 * v[1]->uv.x + b2 * v[2]->uv.x;
+            const float t = b0 * v[0]->uv.y + b1 * v[1]->uv.y + b2 * v[2]->uv.y;
+            const int ax = std::clamp(int(u * aw), 0, aw - 1), ay = std::clamp(int(t * ah), 0, ah - 1);
+            const unsigned char* tex = atlas + (size_t(ay) * aw + ax) * 4;
+            float c[4];
+            for (int k = 0; k < 4; k++) {
+              const float a = float((v[0]->col >> (8 * k)) & 255), b = float((v[1]->col >> (8 * k)) & 255);
+              const float d = float((v[2]->col >> (8 * k)) & 255);
+              c[k] = (b0 * a + b1 * b + b2 * d) / 255.0f * (tex[k] / 255.0f);
+            }
+            float* o = &rgb[(size_t(y) * w + x) * 3];
+            for (int k = 0; k < 3; k++) o[k] = o[k] * (1.0f - c[3]) + c[k] * c[3];
+          }
+        }
+      }
+    }
+  }
+  char path[512];
+  std::snprintf(path, sizeof(path), "%s/menu_%03d.ppm", dir, n++);
+  if (FILE* f = std::fopen(path, "wb")) {
+    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+    std::vector<unsigned char> bytes(rgb.size());
+    for (size_t i = 0; i < rgb.size(); i++) bytes[i] = (unsigned char)std::clamp(int(rgb[i] * 255.0f + 0.5f), 0, 255);
+    std::fwrite(bytes.data(), 1, bytes.size(), f);
+    std::fclose(f);
+    REXLOG_INFO("[native] menu shot {}", path);
+  }
+}
+
 bool BuildMods() {
   bool changed = false;
   const script::HostInfo info = script::Snapshot();
   char header[64];
   std::snprintf(header, sizeof(header), info.active ? "Mods (%zu)###mods" : "Mods###mods", info.mods.size());
+  if (ShotDir()) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
   if (!ImGui::CollapsingHeader(header)) return false;
+  if (ShotDir()) ImGui::SetScrollHereY(0.0f);
   bool on = GetBool("gtav_scripts");
   if (ImGui::Checkbox("Run mods (Lua scripts)", &on)) SetBool("gtav_scripts", on);
   if (ImGui::IsItemHovered())
@@ -295,7 +375,7 @@ bool BuildMods() {
     }
     ImGui::SameLine();
     ImGui::TextColored(color, "%s", m.status.c_str());
-    if (m.enabled && m.status != "off") {
+    if (m.enabled && (m.status == "running" || m.status == "waiting")) {
       ImGui::SameLine();
       ImGui::TextDisabled("%.2f ms", m.avg_ms);
     }
@@ -311,6 +391,7 @@ bool BuildMods() {
     ImGui::PopID();
   }
 #if !GTAV_MENU_PHONE
+  if (ShotDir()) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
   if (GetBool("gtav_scripts_console") && ImGui::TreeNode("Console")) {
     ImGui::BeginChild("##console_out", ImVec2(0.0f, 170.0f * g_scale), true);
     for (const auto& line : info.console) {
@@ -326,7 +407,7 @@ bool BuildMods() {
     shown = info.console.size();
     ImGui::EndChild();
     ImGui::SetNextItemWidth(-70.0f * g_scale);
-    if (ImGui::InputTextWithHint("##eval", "Lua, e.g. N.SET_CLOCK_TIME(0, 0, 0)  (Enter runs it, Up/Down: history)",
+    if (ImGui::InputTextWithHint("##eval", "Lua, e.g. N.SET_CLOCK_TIME(0, 0, 0)",
                                  g_console_input, sizeof(g_console_input),
                                  ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
                                  ConsoleHistory)) {
@@ -342,7 +423,10 @@ bool BuildMods() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Clear")) script::Ask(script::Request::kClearConsole);
-    ImGui::TextDisabled("Runs on the next game frame with the mods' API (wait() works). print() shows here.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Enter runs a line on the next game frame with the mods' API (wait() works); print() and "
+                       "results show here. Up/Down: history.");
+    ImGui::PopStyleColor();
     ImGui::TreePop();
   }
 #endif
@@ -781,6 +865,36 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
     }
     if (now < g_notice_until) notice = g_notice;
   }
+  if (const char* dir = ShotDir()) {
+    static const auto start = std::chrono::steady_clock::now();
+    static bool opened = false;
+    const double up = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (!opened && up >= EnvSeconds("GTAV_MENU_SHOT_OPEN", 90.0)) {
+      opened = true;
+      g_open = true;
+      if (const char* eval = std::getenv("GTAV_MENU_SHOT_EVAL")) script::Ask(script::Request::kEval, eval);
+      REXLOG_INFO("[native] menu shots to {}", dir);
+    }
+    static bool asked = false;
+    const char* ask = std::getenv("GTAV_MENU_SHOT_ASK");
+    if (opened && !asked && ask && up >= EnvSeconds("GTAV_MENU_SHOT_OPEN", 90.0) + 20.0) {
+      asked = true;
+      std::string list = ask;
+      for (size_t at = 0; at <= list.size();) {
+        size_t end = list.find(',', at);
+        if (end == std::string::npos) end = list.size();
+        const std::string item = list.substr(at, end - at);
+        const size_t colon = item.find(':');
+        const std::string what = item.substr(0, colon), id = colon == std::string::npos ? "" : item.substr(colon + 1);
+        if (what == "disable") script::Ask(script::Request::kDisable, id);
+        else if (what == "enable") script::Ask(script::Request::kEnable, id);
+        else if (what == "reload") script::Ask(script::Request::kReload, id);
+        else if (what == "reload_all") script::Ask(script::Request::kReloadAll);
+        REXLOG_INFO("[native] menu shot request {} {}", what, id);
+        at = end + 1;
+      }
+    }
+  }
   if (!g_open) g_wants_text = false;
   if (!g_open && !touch_overlay && !pending_shaders && notice.empty()) return nullptr;
   EnsureContext(h);
@@ -836,6 +950,14 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
   }
   ImGui::Render();
   ImDrawData* data = ImGui::GetDrawData();
+  if (const char* dir = ShotDir(); dir && g_open) {
+    static auto next = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next) {
+      next = now + std::chrono::milliseconds(int64_t(EnvSeconds("GTAV_MENU_SHOT_SECS", 10.0) * 1000));
+      WriteMenuShot(data, dir);
+    }
+  }
   if (previous && previous != g_context) ImGui::SetCurrentContext(previous);
   return data;
 }
