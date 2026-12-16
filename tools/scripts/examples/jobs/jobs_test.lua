@@ -42,8 +42,8 @@ check("every command Side Jobs uses exists", #missing == 0, table.concat(missing
 N.SET_PLAYER_INVINCIBLE(N.PLAYER_ID(), true)
 local start_cash = cash()
 
--- Taxi: a car, a fare, the ride, the pay.
-local model = joaat("BLISTA")
+-- Taxi: a four-door car, a fare, the ride, the pay.
+local model = joaat("TAXI")
 N.REQUEST_MODEL(model)
 wait_until(function() return Nb.HAS_MODEL_LOADED(model) end, 5000)
 local x, y, z = Nv.GET_ENTITY_COORDS(me(), true)
@@ -59,6 +59,8 @@ if j and j.stage == "pickup" then
   park_at(car, px + 3.0, py, pz)
   check("taxi: the passenger gets in", wait_until(function() local k = J.job() return k and k.stage == "ride" end, 25000),
     J.job() and J.job().stage)
+  local k = J.job()
+  check("taxi: they sit in the back", k and k.seat and k.seat >= 1, k and k.seat)
   j = J.job()
   if j and j.stage == "ride" then
     check("taxi: a destination far enough away", j.distance and j.distance > 400.0, j.distance)

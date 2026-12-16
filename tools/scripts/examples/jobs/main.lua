@@ -88,8 +88,14 @@ local function set_target(x, y, z, colour, name)
   N.END_TEXT_COMMAND_SET_BLIP_NAME(job.blip)
   job.x, job.y, job.z = x, y, z
 end
+-- A free passenger seat this car really has (back seats first). IS_VEHICLE_SEAT_FREE is also
+-- true for seats a two-door car doesn't have.
 local function free_seat(v)
-  for _, seat in ipairs({1, 2, 0}) do if Nb.IS_VEHICLE_SEAT_FREE(v, seat) then return seat end end
+  local passengers = N.GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(v)
+  local order = passengers >= 3 and {1, 2, 0} or {0}
+  for _, seat in ipairs(order) do
+    if seat < passengers and Nb.IS_VEHICLE_SEAT_FREE(v, seat) then return seat end
+  end
   return nil
 end
 
@@ -152,8 +158,9 @@ local function taxi_update(v, px, py, speed)
       local seat = free_seat(v)
       if not seat then stop_job("Taxi: no free seat") return end
       N.TASK_ENTER_VEHICLE(job.ped, v, 15000, seat, 1.0, 1, 0)
-      job.stage = "boarding"
+      job.stage, job.seat = "boarding", seat
       job.board_until = game.time() + 16000
+      job.warp_at = game.time() + 10000
     end
   elseif job.stage == "boarding" then
     if Nb.IS_PED_IN_VEHICLE(job.ped, v, false) then
@@ -169,6 +176,11 @@ local function taxi_update(v, px, py, speed)
       job.place, job.stage, job.started = d[1], "ride", game.time()
       job.distance = dist2d(x, y, px2, py2)
       notify("Taxi: \"Take me to " .. d[1] .. ", please.\"")
+    elseif game.time() > job.warp_at and Nb.IS_VEHICLE_SEAT_FREE(v, job.seat) then
+      -- Still outside after 10 s (blocked door, odd car): seat them if they are right by the car.
+      local x, y = Nv.GET_ENTITY_COORDS(job.ped, true)
+      if dist2d(x, y, px, py) < config.pickup_radius then N.SET_PED_INTO_VEHICLE(job.ped, v, job.seat) end
+      job.warp_at = math.huge
     elseif game.time() > job.board_until then
       clear_job(true)  -- they gave up; the next one
     end

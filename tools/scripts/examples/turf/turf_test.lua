@@ -48,7 +48,7 @@ for wave = 1, T.config.waves do
   end
 end
 check("clearing the last wave takes the zone", wait_until(function() return T.war() == nil end, 10000) and T.owned.davis == true)
-check("the zone is saved", (storage.get("owned", "") or ""):find("davis") ~= nil, storage.get("owned", ""))
+check("the zone is saved", (T.saved or ""):find("davis") ~= nil, T.saved)
 
 -- Income: one zone pays config.income_per_zone (cash put back afterwards).
 local stat = T.cash_stat()
@@ -65,7 +65,6 @@ else
 end
 
 -- Clean up: Davis back to the Ballas.
-T.owned.davis = nil
-storage.set("owned", "")
+T.owned.davis = nil  -- (the mod's saved file was never touched: the test's calls write the test's storage)
 N.SET_PLAYER_INVINCIBLE(N.PLAYER_ID(), false)
 log("turf test done: " .. failures .. " failure(s)")

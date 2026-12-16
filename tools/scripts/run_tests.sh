@@ -16,7 +16,7 @@ rt=$(cd "$1" && pwd) inst=$(cd "$2" && pwd); shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:-$PWD/script-tests} SECS=${SECS:-600} A_SECS=${A_SECS:-150} SPIRV_DIR=${SPIRV_DIR:-$rt/spirv}
 exe=$rt/gtav_fast; [ -x "$exe" ] || exe=$rt/gtav
-tests=${*:-"sandbox libs trainer fuel speedo zombies patrol pursuit escort chaos vehicle powers action persist turf jobs controller"}
+tests=${*:-"sandbox libs trainer fuel speedo zombies patrol pursuit escort chaos vehicle powers action persist turf jobs firstperson photo props controller"}
 mkdir -p "$OUT"
 total=0
 for t in $tests; do

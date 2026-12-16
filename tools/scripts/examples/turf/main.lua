@@ -56,7 +56,8 @@ end
 local function save_owned()
   local ids = {}
   for _, z in ipairs(ZONES) do if owned[z.id] then ids[#ids + 1] = z.id end end
-  storage.set("owned", table.concat(ids, ","))
+  T.saved = table.concat(ids, ",")  -- (what the test checks: storage belongs to whichever script calls)
+  storage.set("owned", T.saved)
 end
 local function holder(z) return owned[z.id] and "you" or z.gang end
 local function zone_at(x, y)
