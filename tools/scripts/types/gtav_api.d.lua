@@ -232,3 +232,12 @@ function sound.volume(target, volume) end
 ---@param opts? SoundOptions
 ---@return number
 function sound.length(file, opts) end
+
+--- Define in a mod: called every frame after the mod's main chunk has run (it can't wait()).
+---@type fun()|nil
+tick = nil
+
+--- Define in a mod: called once when the mod stops (turned off, reloaded, removed, or an error),
+--- to undo what would outlive it (slow motion, a frozen clock, a camera). It can't wait().
+---@type fun()|nil
+on_stop = nil

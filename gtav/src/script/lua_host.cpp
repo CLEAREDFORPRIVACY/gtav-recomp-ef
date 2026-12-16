@@ -116,6 +116,7 @@ struct Script {
   bool main_done = false;
   bool has_tick = false;
   bool dead = false;
+  bool stopped = false;  // on_stop() ran (once per load)
   // mod.ini
   std::string title, version, author, description;
   std::vector<std::string> depends;  // mod.ini requires=
@@ -1533,7 +1534,39 @@ void CallLibraryHooks(const char* hook, const std::string* arg) {
   lua_pop(L, 1);
 }
 
+std::string FirstLine(const char* text);
+
+// A mod's on_stop() (if it has one) when it stops: reload, turned off, removed, or an error. It
+// undoes what would outlive the mod (slow motion, a frozen clock, a camera). Only on the script
+// thread (commands need the game script's context); it can't wait(), and the watchdog and memory
+// limit apply as in tick().
+void CallOnStop(Script& s) {
+  if (!g_ctx || s.stopped || s.env_ref == LUA_NOREF) return;
+  s.stopped = true;
+  lua_rawgeti(L, LUA_REGISTRYINDEX, s.env_ref);
+  lua_getfield(L, -1, "on_stop");
+  lua_remove(L, -2);
+  if (!lua_isfunction(L, -1)) {
+    lua_pop(L, 1);
+    return;
+  }
+  Script* previous = g_current;
+  g_current = &s;
+  g_resume_start = NowMs();
+  sound::SetModDir(s.dir);
+  g_mem_enforce = true;
+  const int status = lua_pcall(L, 0, 0, 0);
+  g_mem_enforce = false;
+  sound::SetModDir({});
+  g_current = previous;
+  if (status != LUA_OK) {
+    REXLOG_WARN("[script {}] on_stop failed: {}", s.name, FirstLine(lua_tostring(L, -1)));
+    lua_pop(L, 1);
+  }
+}
+
 void Unload(Script& s) {
+  CallOnStop(s);
   DropCursor(s);
   if (s.co || s.env_ref != LUA_NOREF) CallLibraryHooks("__script_unloaded", &s.name);
   luaL_unref(L, LUA_REGISTRYINDEX, s.thread_ref);
@@ -1573,6 +1606,7 @@ void Fail(Script& s, const char* what) {
   lua_pop(L, 1);
   s.dead = true;
   g_notices.push_back("~r~" + s.name + "~s~ stopped: " + s.error);
+  CallOnStop(s);
 }
 
 std::string Trim(const std::string& v) {
@@ -1639,6 +1673,7 @@ void Load(Script& s) {
   PushNewEnv(L);  // its own globals; reads fall through to the shared ones
   s.env_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   s.wake = 0, s.suspended = true, s.main_done = false, s.has_tick = false, s.dead = false;
+  s.stopped = false;
   std::ifstream in(s.path, std::ios::binary);
   std::stringstream text;
   text << in.rdbuf();

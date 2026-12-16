@@ -217,6 +217,7 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
 | `game.host()` | the long-lived game script the Lua scripts run inside this frame |
 | `game.platform()` | `"windows"`, `"linux"`, `"macos"`, `"ios"` or `"android"` (phones: touch only) |
 | `game.api()` | the host's API version (2: mod folders, `shared`, events, Mods page); `mod.ini` `api = N` asks for at least N |
+| `function on_stop()` | define it in a mod: called once when the mod stops (turned off, reloaded, removed, or an error), to undo what would outlive it: slow motion, a frozen clock, a camera, invincibility. No `wait()` in it |
 | `game.mods()` | every mod: `{id, title, version, status, error}` (is another mod running?) |
 | `script_name()` | this mod's id: its folder name, or its file name for a single-file mod |
 
@@ -426,7 +427,7 @@ Every menu made with `menu.lua` also works with a controller, with nothing to ad
 
 ## Examples
 
-`tools/scripts/examples/` (in the release: `mods-examples/`, all off) has eight complete mods. To
+`tools/scripts/examples/` (in the release: `mods-examples/`, all off) has the complete example mods. To
 install one, copy its folder into `scripts/`. `NOTES.md` says what was ported or changed, and
 `X_test.lua` is an unattended test (`run_tests.sh X`).
 
@@ -440,6 +441,12 @@ install one, copy its folder into `scripts/`. `NOTES.md` says what was ported or
 | `pursuit` | Pursuit: tougher police, spike strips, roadblocks, surrender, chase HUD | K menu, hold L to surrender | original |
 | `escort` | Escort: hire up to 7 armed bodyguards; follow, hold, attack orders | J menu, B attack the aimed-at ped | original |
 | `chaos` | a random effect every 30 s (116 effects: peds, vehicles, player, world, screen) | I next effect | [Chaos Mod V](https://github.com/gta-chaos-mod/ChaosModV) (GPL-3.0; effect authors credited per effect) |
+| `vehicle` | Vehicle Controls: indicators (auto-cancel), hazards, seatbelt, engine on/off, cruise control, doors, windows, lights, roof | 0 menu, Numpad 0-3, `.` and `+` | original |
+| `powers` | Superpowers: flight, super jump without fall damage, super speed, force push, super punch | Numpad / menu, `*` fly, `-` push | original |
+| `action` | Action Moves: bullet time with a meter, shoot-dodge slow motion, ragdoll on demand | = menu, `.` bullet time, `,` ragdoll | original |
+| `persist` | Persistent Vehicles: saved cars stay where you parked them between sessions, with colours, plate and upgrades | ; menu, ' save / forget | original |
+| `turf` | Turf Wars: nine gang zones on the map, three-wave wars to take them, income, counter-attacks | `\` menu, `/` start a war | original |
+| `jobs` | Side Jobs: taxi fares in any car, paramedic calls in an ambulance, with pay | `` ` `` menu | original |
 
 The C++ and C# originals read game memory and draw textures, which scripts here can't; the notes
 list how each port replaces that. Every menu also works with the mouse, the controller (Mods menu:
