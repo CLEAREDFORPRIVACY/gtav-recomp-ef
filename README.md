@@ -101,8 +101,10 @@ The game runs Lua mods that call its own script commands, like ScriptHook V mods
 platform (phones included):
 
 - A mod is a folder with `main.lua` (or one `.lua` file) in the `scripts` folder next to the game.
-  The release ships eight example mods, all off, in `mods-examples/`: copy one into `scripts/` (a
-  trainer, a speedometer, fuel, zombies, police duty, chases, bodyguards and Chaos Mod's effects).
+  The release ships seventeen example mods, all off, in `mods-examples/`: copy one into `scripts/`
+  (a trainer, a speedometer, fuel, zombies, police duty, chases, bodyguards, Chaos Mod's effects,
+  vehicle controls, superpowers, bullet time, persistent cars, turf wars, taxi and paramedic jobs,
+  first person, a photo mode and a prop placer).
 - The settings menu's **Mods** page lists every mod with its state, cost per frame and last error,
   turns mods on and off, reloads them, and (on computers) has a Lua console.
 - Mods are sandboxed: no files or programs, a memory cap, a watchdog for endless loops, and one mod

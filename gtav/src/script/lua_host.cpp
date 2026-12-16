@@ -104,6 +104,11 @@ uint8_t* g_base = nullptr;
 constexpr int kApiVersion = 2;
 
 struct Script {
+  // Input as this mod last saw it (at the end of its last run): key.pressed and friends compare
+  // with it, so a press is seen even when it starts in a frame the mod doesn't run (wait(ms)).
+  std::vector<uint8_t> keys_seen;
+  uint32_t buttons_seen = 0, pad_seen = 0;
+  bool input_seen = false;
   std::string name;   // the mod's id: its folder name, or the file name of a single-file mod (x.lua)
   std::string store;  // its storage file: the folder name, or the file name without .lua
   fs::path path;      // the file that runs (x.lua, or <folder>/main.lua)
@@ -386,14 +391,20 @@ int KeyDown(lua_State* s) {
   lua_pushboolean(s, g_keys[CheckKey(s)]);
   return 1;
 }
+// Was key k down when the running mod last looked (the previous frame for the console)?
+bool KeyBefore(int k) {
+  const Script* c = g_current;
+  if (c && c->input_seen && size_t(k) < c->keys_seen.size()) return c->keys_seen[k] != 0;
+  return g_keys_prev[k] != 0;
+}
 int KeyPressed(lua_State* s) {
   const int k = CheckKey(s);
-  lua_pushboolean(s, g_keys[k] && !g_keys_prev[k]);
+  lua_pushboolean(s, g_keys[k] && !KeyBefore(k));
   return 1;
 }
 int KeyReleased(lua_State* s) {
   const int k = CheckKey(s);
-  lua_pushboolean(s, !g_keys[k] && g_keys_prev[k]);
+  lua_pushboolean(s, !g_keys[k] && KeyBefore(k));
   return 1;
 }
 
@@ -455,14 +466,15 @@ int MouseDown(lua_State* s) {
   lua_pushboolean(s, (g_buttons & ButtonBit(s)) != 0);
   return 1;
 }
+uint32_t ButtonsBefore() { return g_current && g_current->input_seen ? g_current->buttons_seen : g_buttons_prev; }
 int MousePressed(lua_State* s) {
   const uint32_t b = ButtonBit(s);
-  lua_pushboolean(s, (g_buttons & b) && !(g_buttons_prev & b));
+  lua_pushboolean(s, (g_buttons & b) && !(ButtonsBefore() & b));
   return 1;
 }
 int MouseReleased(lua_State* s) {
   const uint32_t b = ButtonBit(s);
-  lua_pushboolean(s, !(g_buttons & b) && (g_buttons_prev & b));
+  lua_pushboolean(s, !(g_buttons & b) && (ButtonsBefore() & b));
   return 1;
 }
 int MouseWheel(lua_State* s) {
@@ -533,14 +545,15 @@ int PadDown(lua_State* s) {
   lua_pushboolean(s, (g_pad & PadBit(s, 1)) != 0);
   return 1;
 }
+uint32_t PadBefore() { return g_current && g_current->input_seen ? g_current->pad_seen : g_pad_prev; }
 int PadPressed(lua_State* s) {
   const uint32_t b = PadBit(s, 1);
-  lua_pushboolean(s, (g_pad & b) && !(g_pad_prev & b));
+  lua_pushboolean(s, (g_pad & b) && !(PadBefore() & b));
   return 1;
 }
 int PadReleased(lua_State* s) {
   const uint32_t b = PadBit(s, 1);
-  lua_pushboolean(s, !(g_pad & b) && (g_pad_prev & b));
+  lua_pushboolean(s, !(g_pad & b) && (PadBefore() & b));
   return 1;
 }
 int PadStick(lua_State* s) {
@@ -1674,6 +1687,7 @@ void Load(Script& s) {
   s.env_ref = luaL_ref(L, LUA_REGISTRYINDEX);
   s.wake = 0, s.suspended = true, s.main_done = false, s.has_tick = false, s.dead = false;
   s.stopped = false;
+  s.input_seen = false;
   std::ifstream in(s.path, std::ios::binary);
   std::stringstream text;
   text << in.rdbuf();
@@ -1707,6 +1721,10 @@ void Run(Script& s, double now) {
   const int status = lua_resume(s.co, L, 0, &results);
   g_mem_enforce = false;
   s.frame_ms += NowMs() - now;
+  s.keys_seen.assign(g_keys.begin(), g_keys.end());  // (512 bytes; the next presses are measured from here)
+  s.buttons_seen = g_buttons;
+  s.pad_seen = g_pad;
+  s.input_seen = true;
   sound::SetModDir({});
   g_current = nullptr;
   if (status == LUA_YIELD) {
@@ -2093,6 +2111,28 @@ void Publish(double now) {
   g_info = std::move(info);
 }
 
+// The Mods page's "Menu" button: the mod's own menu.lua menu, opened as if its key was pressed.
+void OpenModMenu(const std::string& id) {
+  Script* s = nullptr;
+  for (auto& sc : g_scripts)
+    if (sc.name == id) s = &sc;
+  if (!s || s->dead || !s->co) return;
+  const int top = lua_gettop(L);
+  bool opened = false;
+  if (lua_getfield(L, LUA_REGISTRYINDEX, kLoaded) == LUA_TTABLE && lua_getfield(L, -1, "menu") == LUA_TTABLE &&
+      lua_getfield(L, -1, "OpenFor") == LUA_TFUNCTION) {
+    lua_pushstring(L, id.c_str());
+    g_current = s;
+    g_resume_start = NowMs();
+    if (lua_pcall(L, 1, 1, 0) == LUA_OK) opened = lua_toboolean(L, -1);
+    else REXLOG_WARN("[script {}] opening its menu failed: {}", id, FirstLine(lua_tostring(L, -1)));
+    g_current = nullptr;
+  }
+  lua_settop(L, top);
+  if (opened) REXLOG_INFO("[script {}] menu opened from the Mods page", id);
+  else g_notices.push_back(s->title.empty() ? id + " has no menu" : s->title + " has no menu");
+}
+
 void HandleRequests() {
   std::vector<std::pair<Request, std::string>> requests;
   {
@@ -2107,6 +2147,9 @@ void HandleRequests() {
         lua_pushnil(L);
         lua_setfield(L, LUA_REGISTRYINDEX, kLoaded);
         for (auto& sc : g_scripts) sc.stamp = -1;
+        break;
+      case Request::kOpenMenu:
+        OpenModMenu(arg);
         break;
       case Request::kReload:
         for (auto& sc : g_scripts)

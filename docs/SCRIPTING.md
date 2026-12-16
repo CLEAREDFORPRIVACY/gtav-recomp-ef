@@ -80,6 +80,8 @@ The settings menu (F1; controller RB + Back; phones: the Menu button) has a **Mo
   script commands per frame;
 - a box to turn each mod on or off (remembered in `mods.ini`), a Reload button per mod, Reload all,
   Retry crashed mods (clears the quarantine), and Lua memory in use;
+- a **Menu** button on each running mod that has a `menu.lua` menu: it closes the settings menu and
+  opens the mod's own, as its key would (handy on phones and for mods whose key you forgot);
 - on computers, a **Lua console**: a line of Lua runs on the next game frame with the mods' API,
   as its own coroutine (so `wait()` works); expressions show their value, `print()` shows here,
   Up/Down go through the history. `--gtav_scripts_console=false` hides it.
@@ -197,7 +199,7 @@ Q("//vehicle[position() <= 3]")                           -- the three nearest v
 | Function | |
 |---|---|
 | `wait(ms)` / `WAIT(ms)` | pause this script; `wait(0)` = until the next frame |
-| `key.down(name)`, `key.pressed(name)`, `key.released(name)` | keyboard state; names as SDL's: `"F5"`, `"A"`, `"Left Shift"`, `"Keypad 5"`, `"Space"` |
+| `key.down(name)`, `key.pressed(name)`, `key.released(name)` | keyboard state; names as SDL's: `"F5"`, `"A"`, `"Left Shift"`, `"Keypad 5"`, `"Space"`. `pressed`/`released` (here, for the mouse and the controller) compare with what this mod saw when it last ran: a key that went down while the mod was in `wait(ms)` counts as pressed when it next runs, if still held |
 | `mouse.pos()` | cursor position, x and y in 0..1 of the window |
 | `mouse.down(b)`, `mouse.pressed(b)`, `mouse.released(b)` | `"left"`, `"right"`, `"middle"` (phones: a tap is `"left"`) |
 | `mouse.wheel()` | wheel movement this frame (+ up) |
@@ -447,6 +449,9 @@ install one, copy its folder into `scripts/`. `NOTES.md` says what was ported or
 | `persist` | Persistent Vehicles: saved cars stay where you parked them between sessions, with colours, plate and upgrades | ; menu, ' save / forget | original |
 | `turf` | Turf Wars: nine gang zones on the map, three-wave wars to take them, income, counter-attacks | `\` menu, `/` start a war | original |
 | `jobs` | Side Jobs: taxi fares in any car, paramedic calls in an ambulance, with pay | `` ` `` menu | original |
+| `firstperson` | First Person: a first-person view on foot and in vehicles (the 360 game has none) | `-` toggle, Shift + `-` menu | original |
+| `photo` | Photo Mode: a free camera with freeze time, filters, field of view, roll, no HUD | Numpad Enter | original |
+| `props` | Prop Placer: place ramps, barriers, containers and more; saved, they come back | Page Up menu, Page Down place | original |
 
 The C++ and C# originals read game memory and draw textures, which scripts here can't; the notes
 list how each port replaces that. Every menu also works with the mouse, the controller (Mods menu:

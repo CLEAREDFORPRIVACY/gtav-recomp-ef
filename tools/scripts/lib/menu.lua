@@ -187,6 +187,15 @@ local function close_stack(name)
   end
 end
 
+-- Opens a script's main menu from outside it (the settings menu's Mods page calls this); false if
+-- that script has no menu (it never called Menu.Update with one).
+function Menu.OpenFor(name)
+  local r = resolve(roots[name])
+  if not r then return false end
+  open_stack(name, r)
+  return true
+end
+
 -- The Mods menu: every script's main menu, and the controller shortcuts.
 local function build_hub()
   hub_menu = hub_menu or Menu.new("Mods", "CONTROLLER: A SELECT, B BACK")

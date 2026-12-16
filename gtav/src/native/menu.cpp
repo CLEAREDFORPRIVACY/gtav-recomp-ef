@@ -246,7 +246,7 @@ int ConsoleHistory(ImGuiInputTextCallbackData* data) {
 // Debug captures of the menu without a window (headless test runs): GTAV_MENU_SHOT_DIR=<folder>
 // opens the menu GTAV_MENU_SHOT_OPEN seconds after start (default 90) with the Mods section and
 // its console open, runs GTAV_MENU_SHOT_EVAL in the console once, 20 s later sends the page's
-// requests in GTAV_MENU_SHOT_ASK ("disable:id,enable:id,reload:id,reload_all"), and writes the menu (on black)
+// requests in GTAV_MENU_SHOT_ASK ("disable:id,enable:id,reload:id,reload_all,menu:id"), and writes the menu (on black)
 // as menu_<n>.ppm every GTAV_MENU_SHOT_SECS seconds (default 10), drawn on the CPU from ImGui's
 // draw lists. Unset (always, outside tests): nothing of this runs.
 const char* ShotDir() {
@@ -378,6 +378,14 @@ bool BuildMods() {
     if (m.enabled && (m.status == "running" || m.status == "waiting")) {
       ImGui::SameLine();
       ImGui::TextDisabled("%.2f ms", m.avg_ms);
+    }
+    if (m.enabled && (m.status == "running" || m.status == "waiting")) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Menu")) {
+        script::Ask(script::Request::kOpenMenu, m.id);
+        g_open = false;  // the mod's menu takes the input now
+      }
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open this mod's own menu (closes this one).");
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Reload")) script::Ask(script::Request::kReload, m.id);
@@ -890,6 +898,7 @@ ImDrawData* Frame(uint32_t w, uint32_t h, uint32_t fps, double frame_ms, uint32_
         else if (what == "enable") script::Ask(script::Request::kEnable, id);
         else if (what == "reload") script::Ask(script::Request::kReload, id);
         else if (what == "reload_all") script::Ask(script::Request::kReloadAll);
+        else if (what == "menu") script::Ask(script::Request::kOpenMenu, id), g_open = false;
         REXLOG_INFO("[native] menu shot request {} {}", what, id);
         at = end + 1;
       }

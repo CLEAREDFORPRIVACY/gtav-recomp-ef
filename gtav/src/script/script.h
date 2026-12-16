@@ -52,7 +52,7 @@ struct HostInfo {
 };
 HostInfo Snapshot();
 
-enum class Request { kReloadAll, kReload, kEnable, kDisable, kClearQuarantine, kEval, kClearConsole };
+enum class Request { kReloadAll, kReload, kEnable, kDisable, kClearQuarantine, kEval, kClearConsole, kOpenMenu };
 void Ask(Request request, const std::string& arg = {});
 
 }  // namespace gtav::script

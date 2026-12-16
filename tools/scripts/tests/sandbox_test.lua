@@ -46,4 +46,14 @@ check("PLAYER namespace still works here", type(PLAYER.PLAYER_PED_ID()) == "numb
 check("wait() still works here", pcall(wait, 0))
 check("math.floor still works here", math.floor(2.5) == 2)
 check("the tamper mod's own copy changed", shared.tamper_saw_own_change == true, shared.tamper_saw_own_change)
+
+-- Presses are measured from what this script saw when it last ran: a key that went down while it
+-- was in wait() still counts as pressed when it wakes, once.
+key.inject("F9", true)
+wait(300)
+check("a press made while waiting is seen on waking", key.pressed("F9"))
+check("... once", (function() wait(0) return not key.pressed("F9") end)())
+key.inject("F9", false)
+wait(300)
+check("a release made while waiting is seen on waking", key.released("F9"))
 log("sandbox test done: " .. failures .. " failure(s)")
