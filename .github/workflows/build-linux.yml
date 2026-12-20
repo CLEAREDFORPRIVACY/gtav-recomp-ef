@@ -82,6 +82,10 @@ jobs:
       LLVM_CACHE_REV: v2
       # Build toolchain from apt.llvm.org. If noble-20 ever disappears, bump to 22.
       LLVM_APT_VERSION: "20"
+      # CPU baseline for everything built in CI. The SDK uses SSSE3/SSE4.1 intrinsics and
+      # the game's CMake targets x86-64-v3 by default. Use x86-64-v2 for older CPUs
+      # (SSE4.2, no AVX2/MOVBE).
+      X86_LEVEL: x86-64-v3
       # One ccache config for every step (including the release script).
       CCACHE_DIR: /home/runner/.cache/ccache
       CCACHE_MAXSIZE: 3G
@@ -189,13 +193,13 @@ jobs:
           # runner's CPU is not the player's CPU. The game's own CMake already
           # adds -march=x86-64-v3 (GTAV_X86_64_V3, default ON), plus the FP
           # single-mode and guest-IRQ-nolock options.
-          OPT="-O3 -DNDEBUG -fno-plt -ffunction-sections -fdata-sections"
+          OPT="-O3 -DNDEBUG -march=${X86_LEVEL} -fno-plt -ffunction-sections -fdata-sections"
           LD="-fuse-ld=lld -Wl,-O2 -Wl,--gc-sections -Wl,--as-needed -Wl,--icf=safe"
-          TAG="lto-off"
+          TAG="lto-off-${X86_LEVEL}"
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.lto }}" = "true" ]; then
             OPT="$OPT -flto=thin"
             LD="$LD -flto=thin -Wl,--thinlto-jobs=$(nproc)"
-            TAG="lto-on"
+            TAG="lto-on-${X86_LEVEL}"
             # LTO objects are bitcode: archives need llvm-ar's symbol index, and
             # GNU ar cannot make one. /usr/local/bin precedes /usr/bin in PATH.
             sudo ln -sf "$(command -v llvm-ar-${LLVM_APT_VERSION})" /usr/local/bin/ar
