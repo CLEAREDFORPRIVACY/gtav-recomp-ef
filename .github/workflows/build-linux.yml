@@ -9,7 +9,7 @@ on:
       publish:
         description: "Publish a nightly prerelease from this run"
         type: boolean
-        default: false
+        default: true
       lto:
         description: "ThinLTO + aggressive link-time optimization"
         type: boolean
@@ -305,21 +305,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/llvm
           key: llvm-${{ env.LLVM_TAG }}-linux-x64-trimmed-${{ env.LLVM_CACHE_REV }}
-
-      - name: Prepare license files
-        shell: bash
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/licenses/third_party"
-          curl --fail --location --retry 3 --retry-all-errors --max-time 60 \
-            -o "$RUNNER_TEMP/licenses/LLVM.txt" \
-            "https://raw.githubusercontent.com/llvm/llvm-project/$LLVM_TAG/llvm/LICENSE.TXT"
-          curl --fail --location --retry 3 --retry-all-errors --max-time 60 \
-            -o "$RUNNER_TEMP/licenses/DirectXShaderCompiler.txt" \
-            https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/v1.8.2505.1/LICENSE.TXT
-          cp "$GITHUB_WORKSPACE/third_party/GPL-3.0.txt" "$RUNNER_TEMP/licenses/third_party/GPL-3.0.txt"
-
+          
       - name: Build and package
         shell: bash
         timeout-minutes: 50
