@@ -82,9 +82,8 @@ jobs:
       LLVM_CACHE_REV: v2
       # Build toolchain from apt.llvm.org. If noble-20 ever disappears, bump to 22.
       LLVM_APT_VERSION: "20"
-      # CPU baseline for everything built in CI. The SDK uses SSSE3/SSE4.1 intrinsics and
-      # the game's CMake targets x86-64-v3 by default. Use x86-64-v2 for older CPUs
-      # (SSE4.2, no AVX2/MOVBE).
+      # CPU baseline for everything built in CI. The recomp requires AVX2, so this must
+      # stay x86-64-v3 or higher (v3 = AVX2, BMI2, MOVBE, FMA). Do not lower it to v2.
       X86_LEVEL: x86-64-v3
       # One ccache config for every step (including the release script).
       CCACHE_DIR: /home/runner/.cache/ccache
@@ -190,9 +189,7 @@ jobs:
         run: |
           set -euo pipefail
           # Portable, release-grade flags. Deliberately NOT -march=native: the CI
-          # runner's CPU is not the player's CPU. The game's own CMake already
-          # adds -march=x86-64-v3 (GTAV_X86_64_V3, default ON), plus the FP
-          # single-mode and guest-IRQ-nolock options.
+          # runner's CPU is not the player's CPU. x86-64-v3 is the floor (AVX2).
           OPT="-O3 -DNDEBUG -march=${X86_LEVEL} -fno-plt -ffunction-sections -fdata-sections"
           LD="-fuse-ld=lld -Wl,-O2 -Wl,--gc-sections -Wl,--as-needed -Wl,--icf=safe"
           TAG="lto-off-${X86_LEVEL}"
@@ -236,7 +233,12 @@ jobs:
         timeout-minutes: 50
         run: |
           set -euo pipefail
+          echo "CFLAGS=$CFLAGS"
+          echo "CXXFLAGS=$CXXFLAGS"
+          echo "LDFLAGS=$LDFLAGS"
           cmake -S . -B out/build/linux-amd64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CXXFLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" -DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
             -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_AR="$(command -v llvm-ar-${LLVM_APT_VERSION})" \
@@ -253,6 +255,8 @@ jobs:
           set -euo pipefail
           cmake -S thirdparty/XenosRecomp -B build/xenosrecomp -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CXXFLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" -DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
             -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_AR="$(command -v llvm-ar-${LLVM_APT_VERSION})" \
@@ -305,7 +309,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/llvm
           key: llvm-${{ env.LLVM_TAG }}-linux-x64-trimmed-${{ env.LLVM_CACHE_REV }}
-          
+
       - name: Build and package
         shell: bash
         timeout-minutes: 50
