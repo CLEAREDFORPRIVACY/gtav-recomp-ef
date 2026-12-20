@@ -1,15 +1,14 @@
 """Assemble the Linux player release (the Linux twin of make_release.py): the launcher, the runtime,
-the tools that build the game on the player's machine, and licenses. Nothing from the game or the
+the tools that build the game on the player's machine. Nothing from the game or the
 console ships: no XEX/XEXP, disc or title-update files, no generated C++, no compiled game code, no
 shaders, no dumps.
 
-usage: make_release_linux.py OUT_DIR --llvm DIR --expected FILE --licenses DIR [--compat] [--tar]
+usage: make_release_linux.py OUT_DIR --llvm DIR --expected FILE [--licenses DIR] [--compat] [--tar]
   OUT_DIR     a new or empty folder (refuses a folder that holds anything but a previous release)
   --llvm      the unpacked official LLVM 19.1.5 Linux release (LLVM-19.1.5-Linux-X64): bin/clang-19,
               bin/lld, lib/clang/19/include
   --expected  tools/release/expected.txt (make_expected.py data + gen, concatenated)
-  --licenses  folder with LLVM.txt, DirectXShaderCompiler.txt and third_party/GPL-3.0.txt (the
-              Windows release's LICENSES folder has all three)
+  --licenses  accepted and ignored (license files are no longer bundled)
   --compat    package the portable build (tools/release/compat/build.sh: *-compat trees, glibc 2.35)
               instead of the native one
   --tar       also write OUT_DIR.tar.gz next to it
@@ -27,8 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mods_payload import add_mods  # noqa: E402
-from make_release import (FFMPEG_NOTICE, FORBIDDEN_EXT, MARKER, SDK_THIRDPARTY, XR_THIRDPARTY,  # noqa: E402
-                          find_license, header_notice)
+from make_release import FORBIDDEN_EXT, MARKER  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 COMPAT = "--compat" in sys.argv
@@ -72,14 +70,6 @@ FILES = [
     (REPO / "tools" / "game_dll" / "codegen.partition.json", "tools/game_dll/codegen.partition.json", False),
     (REPO / "tools" / "release" / "README_LINUX.txt", "README.txt", False),
 ]
-
-LICENSES = [
-    (REPO / "LICENSE", "gtav-recomp-GPL-3.0.txt"),
-    (SDK / "LICENSE", "ReXGlue-SDK.txt"),
-    (XR / "LICENSE.md", "XenosRecomp.txt"),
-]
-
-FFMPEG_NOTICE_LINUX = FFMPEG_NOTICE.replace("rexruntimerd.dll", "librexruntime.so")
 
 
 def copy(src, dst, exe=False):
@@ -151,7 +141,7 @@ def main():
     ap.add_argument("--ios", help="tools/ios/make_shell.sh output (built on a Mac): the iPhone step's ios/ folder")
     ap.add_argument("--android", help="tools/android/make_shell.sh output (built on Linux): the Android step's android/ folder")
     ap.add_argument("--expected", required=True)
-    ap.add_argument("--licenses", required=True)
+    ap.add_argument("--licenses", default=None, help="ignored; kept so old callers still work")
     ap.add_argument("--compat", action="store_true")
     ap.add_argument("--tar", action="store_true")
     a = ap.parse_args()
@@ -179,7 +169,7 @@ def main():
         # libSystem_ios.tbd and simde; built on a Mac by tools/ios/make_shell.sh, copied as it is.
         ios = Path(a.ios)
         for f in ("GTAV.app/gtav", "GTAV.app/libMoltenVK.dylib", "interface/gtav_game.undefs",
-                  "libSystem_ios.tbd", "include/simde/x86/sse4.1.h", "LICENSES/MoltenVK.txt"):
+                  "libSystem_ios.tbd", "include/simde/x86/sse4.1.h"):
             if not (ios / f).is_file():
                 sys.exit(f"--ios: missing {f}")
         shutil.copytree(ios, out / "ios")
@@ -189,9 +179,8 @@ def main():
         # own libgtav_fast.so / librexruntime.so to link against, interface lists and simde; built
         # on Linux by tools/android/make_shell.sh, copied as it is.
         android = Path(a.android)
-        for f in ("GTAV.apk", "LICENSES/simde.txt", "LICENSES/LLVM.txt", "LICENSES/DirectXShaderCompiler.txt"):
-            if not (android / f).is_file():
-                sys.exit(f"--android: missing {f}")
+        if not (android / "GTAV.apk").is_file():
+            sys.exit("--android: missing GTAV.apk")
         shutil.copytree(android, out / "android")
 
     llvm = Path(a.llvm)
@@ -200,26 +189,12 @@ def main():
     shutil.copytree(llvm / "lib" / "clang" / "19" / "include", out / "tools/llvm/lib/clang/19/include")
     build_xml_stub(out / "tools/llvm/lib/libxml2.so.2")
 
+    # License files are intentionally not bundled. add_mods wants a folder for the Lua mods'
+    # notices, so it still gets one.
     lic = out / "LICENSES"
-    for src, name in LICENSES:
-        copy(src, lic / name)
-    # Lua mods: examples (off), scripts/README.txt next to gtav_fast, editor stubs, Lua's license.
+    lic.mkdir(parents=True, exist_ok=True)
+    # Lua mods: examples (off), scripts/README.txt next to gtav_fast, editor stubs.
     add_mods(out, out / "scripts" / "README.txt", lic)
-    copy(Path(a.licenses) / "LLVM.txt", lic / "LLVM.txt")
-    copy(Path(a.licenses) / "DirectXShaderCompiler.txt", lic / "DirectXShaderCompiler.txt")
-    for base, names, prefix in ((SDK / "thirdparty", SDK_THIRDPARTY, "sdk-"), (XR / "thirdparty", XR_THIRDPARTY, "xenosrecomp-")):
-        for n in names:
-            dst = lic / "third_party" / (prefix + n.replace("/", "-") + ".txt")
-            p = find_license(base / n)
-            if p:
-                copy(p, dst)
-            elif notice := header_notice(base / n):
-                dst.write_text(notice)
-            else:
-                sys.exit(f"no license found in {base / n}")
-    # binutils' PowerPC disassembler (SDK thirdparty/disasm) is GPL-3.0-or-later.
-    copy(Path(a.licenses) / "third_party" / "GPL-3.0.txt", lic / "third_party" / "GPL-3.0.txt")
-    (lic / "third_party" / "FFmpeg-NOTICE.txt").write_text(FFMPEG_NOTICE_LINUX)
 
     check_needed(out)
 
