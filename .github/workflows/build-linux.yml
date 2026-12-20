@@ -1,45 +1,127 @@
 name: Build Linux
 
 on:
+  schedule:
+    # Nightly at 02:17 UTC (off the top of the hour, when Actions is busiest).
+    - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a nightly prerelease from this run"
+        type: boolean
+        default: false
+      lto:
+        description: "ThinLTO + aggressive link-time optimization"
+        type: boolean
+        default: true
+      force:
+        description: "Build even if this commit was already released"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: build-linux-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a scheduled nightly halfway through.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
-  build:
+  # ---------------------------------------------------------------------------
+  # Skip the nightly when nothing changed since the last one.
+  # ---------------------------------------------------------------------------
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - name: Decide whether to build
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::7}"
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ inputs.force }}" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last="$(gh release list --limit 20 --json tagName --jq '[.[] | select(.tagName | startswith("nightly-"))][0].tagName // ""')"
+          echo "latest nightly tag: ${last:-none}"
+          if [ -n "$last" ] && [[ "$last" == *"-$short" ]]; then
+            echo "No new commits since $last; skipping."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ---------------------------------------------------------------------------
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
     env:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       PACKAGE_NAME: gtav-recomp-linux-x64
+      # Bundled (shipped) LLVM toolchain.
       LLVM_TAG: llvmorg-19.1.5
       LLVM_ARCHIVE: LLVM-19.1.5-Linux-X64.tar.xz
+      # Optional: pin the tarball. Leave empty on the first run; the log prints
+      # the sha256, then paste it here to enforce verification.
+      LLVM_SHA256: ""
+      # Bump bundled-LLVM cache when extraction patterns below change.
+      LLVM_CACHE_REV: v2
+      # Build toolchain from apt.llvm.org. If noble-20 ever disappears, bump to 22.
+      LLVM_APT_VERSION: "20"
+      # One ccache config for every step (including the release script).
+      CCACHE_DIR: /home/runner/.cache/ccache
+      CCACHE_MAXSIZE: 3G
+      CCACHE_COMPRESS: "1"
+      CC: clang-20
+      CXX: clang++-20
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      DEBIAN_FRONTEND: noninteractive
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
 
       - name: Check out and patch dependencies
         shell: bash
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           JOBS="$(nproc)"
 
           checkout_dependency() {
             local repo=$1 commit=$2 path=$3
-            git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
-              clone --filter=blob:none --no-checkout "https://github.com/${repo}.git" "$path"
-            git -C "$path" checkout --detach "$commit"
-            git -C "$path" -c submodule.fetchJobs="$JOBS" \
-              submodule update --init --recursive --depth 1 --jobs "$JOBS"
+            local attempt
+            for attempt in 1 2 3; do
+              rm -rf "$path"
+              if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+                    clone --filter=blob:none --no-checkout "https://github.com/${repo}.git" "$path" \
+                 && git -C "$path" checkout --detach "$commit" \
+                 && git -C "$path" -c submodule.fetchJobs="$JOBS" \
+                      submodule update --init --recursive --jobs "$JOBS"; then
+                return 0
+              fi
+              echo "::warning::checkout of $repo failed (attempt $attempt), retrying"
+              sleep $((attempt * 5))
+            done
+            echo "::error::could not check out $repo@$commit"
+            return 1
           }
 
           mkdir -p thirdparty
@@ -48,49 +130,113 @@ jobs:
           checkout_dependency hedge-dev/XenosRecomp 990d03b28a27b50277ee5d8d942e1c5f873869d1 thirdparty/XenosRecomp
 
           git -C rexglue-sdk apply "$GITHUB_WORKSPACE/rexglue-sdk-gtav-linux.patch"
+
           sdl_path=rexglue-sdk/thirdparty/sdl3
           sdl_commit=4efb4a0d95e8187a77f2574d197e6843e483c5bf
           git -C "$sdl_path" fetch --depth 1 origin "$sdl_commit"
           git -C "$sdl_path" checkout --detach "$sdl_commit"
+
           git -C rexglue-sdk/thirdparty/FFmpeg apply "$GITHUB_WORKSPACE/ffmpeg-gtav.patch"
           git -C thirdparty/plume apply "$GITHUB_WORKSPACE/plume-gtav.patch"
           git -C thirdparty/XenosRecomp apply "$GITHUB_WORKSPACE/xenosrecomp-gtav.patch"
 
       - name: Install Linux build dependencies
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 60 https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm20.list
+
+          # Keyring + https + signed-by instead of trusting the key globally.
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl --fail --location --retry 3 --max-time 60 \
+            https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/keyrings/llvm-snapshot.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-${LLVM_APT_VERSION} main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+
           sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
           sudo apt-get install -y --no-install-recommends \
-            clang-20 lld-20 llvm-20 ninja-build cmake python3 pkg-config nasm ccache \
-            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev \
-            libxkbcommon-dev libwayland-dev libdrm-dev libgbm-dev libegl-dev libgl-dev \
-            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan-dev libxtst-dev
-          sudo ln -sf "$(command -v llvm-nm-20)" /usr/local/bin/llvm-nm
+            "clang-${LLVM_APT_VERSION}" "lld-${LLVM_APT_VERSION}" "llvm-${LLVM_APT_VERSION}" \
+            git curl ca-certificates xz-utils zstd zip unzip file \
+            ninja-build cmake make autoconf automake libtool \
+            python3 python3-pip python3-venv pkg-config nasm yasm ccache \
+            libssl-dev zlib1g-dev libbz2-dev liblzma-dev libusb-1.0-0-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libxss-dev libxfixes-dev libxinerama-dev libxxf86vm-dev \
+            libxtst-dev libxrender-dev libxcb1-dev libxcb-randr0-dev libxcb-xkb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libdrm-dev libgbm-dev libegl-dev libgl-dev libgles-dev libglu1-mesa-dev \
+            libvulkan-dev glslang-tools spirv-tools \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libsndio-dev libjack-jackd2-dev \
+            libudev-dev libdbus-1-dev libibus-1.0-dev \
+            libgtk-3-dev libglib2.0-dev libgdk-pixbuf-2.0-dev libcairo2-dev libpango1.0-dev libatk1.0-dev \
+            libxcb-util-dev libxcb-icccm4-dev libxcb-keysyms1-dev libxcb-xinput-dev \
+            libxcb-cursor-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev \
+            libxcb-image0-dev liblz4-dev libstdc++-14-dev
+          sudo ln -sf "$(command -v llvm-nm-${LLVM_APT_VERSION})" /usr/local/bin/llvm-nm
+          sudo ln -sf "$(command -v llvm-ar-${LLVM_APT_VERSION})" /usr/local/bin/llvm-ar
+          sudo ln -sf "$(command -v llvm-ranlib-${LLVM_APT_VERSION})" /usr/local/bin/llvm-ranlib
+          clang-20 --version
+          cmake --version
+          ninja --version
 
-      - name: Cache ccache
-        uses: actions/cache@v4
+      - name: Configure optimization flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Portable, release-grade flags. Deliberately NOT -march=native: the CI
+          # runner's CPU is not the player's CPU. The game's own CMake already
+          # adds -march=x86-64-v3 (GTAV_X86_64_V3, default ON), plus the FP
+          # single-mode and guest-IRQ-nolock options.
+          OPT="-O3 -DNDEBUG -fno-plt -ffunction-sections -fdata-sections"
+          LD="-fuse-ld=lld -Wl,-O2 -Wl,--gc-sections -Wl,--as-needed -Wl,--icf=safe"
+          TAG="lto-off"
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.lto }}" = "true" ]; then
+            OPT="$OPT -flto=thin"
+            LD="$LD -flto=thin -Wl,--thinlto-jobs=$(nproc)"
+            TAG="lto-on"
+            # LTO objects are bitcode: archives need llvm-ar's symbol index, and
+            # GNU ar cannot make one. /usr/local/bin precedes /usr/bin in PATH.
+            sudo ln -sf "$(command -v llvm-ar-${LLVM_APT_VERSION})" /usr/local/bin/ar
+            sudo ln -sf "$(command -v llvm-ranlib-${LLVM_APT_VERSION})" /usr/local/bin/ranlib
+            sudo ln -sf "$(command -v llvm-nm-${LLVM_APT_VERSION})" /usr/local/bin/nm
+          fi
+          {
+            echo "CFLAGS=$OPT"
+            echo "CXXFLAGS=$OPT"
+            echo "LDFLAGS=$LD"
+            echo "OPT_TAG=$TAG"
+          } >> "$GITHUB_ENV"
+          echo "OPT=$OPT"
+          echo "LD=$LD"
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v5
         with:
-          path: ~/.cache/ccache
-          key: ccache-linux-clang20-${{ hashFiles('rexglue-sdk-gtav-linux.patch', 'ffmpeg-gtav.patch', 'plume-gtav.patch', 'xenosrecomp-gtav.patch', 'tools/release/build_release_linux.sh') }}
+          path: /home/runner/.cache/ccache
+          key: ccache-linux-clang20-${{ env.OPT_TAG }}-${{ hashFiles('*.patch', 'tools/release/build_release_linux.sh') }}-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: |
-            ccache-linux-clang20-
+            ccache-linux-clang20-${{ env.OPT_TAG }}-${{ hashFiles('*.patch', 'tools/release/build_release_linux.sh') }}-
+            ccache-linux-clang20-${{ env.OPT_TAG }}-
+
+      - name: Reset ccache stats
+        shell: bash
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          ccache --zero-stats
 
       - name: Build rexglue SDK
         shell: bash
         working-directory: rexglue-sdk
-        timeout-minutes: 25
-        env:
-          CCACHE_DIR: /home/runner/.cache/ccache
+        timeout-minutes: 50
         run: |
           set -euo pipefail
           cmake -S . -B out/build/linux-amd64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_AR="$(command -v llvm-ar-${LLVM_APT_VERSION})" \
+            -DCMAKE_RANLIB="$(command -v llvm-ranlib-${LLVM_APT_VERSION})" \
             -DCMAKE_INSTALL_PREFIX="$PWD/out/install/linux-amd64"
           cmake --build out/build/linux-amd64 --parallel "$(nproc)"
           cmake --install out/build/linux-amd64
@@ -98,53 +244,81 @@ jobs:
       - name: Build XenosRecomp
         shell: bash
         working-directory: ${{ github.workspace }}
-        timeout-minutes: 15
-        env:
-          CCACHE_DIR: /home/runner/.cache/ccache
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           cmake -S thirdparty/XenosRecomp -B build/xenosrecomp -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_AR="$(command -v llvm-ar-${LLVM_APT_VERSION})" \
+            -DCMAKE_RANLIB="$(command -v llvm-ranlib-${LLVM_APT_VERSION})"
           cmake --build build/xenosrecomp --parallel "$(nproc)"
 
-      - name: Cache LLVM 19.1.5
+      - name: Save ccache early
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-linux-clang20-${{ env.OPT_TAG }}-${{ hashFiles('*.patch', 'tools/release/build_release_linux.sh') }}-${{ github.sha }}-${{ github.run_attempt }}
+
+      - name: Restore bundled LLVM
         id: cache-llvm
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/llvm
-          key: llvm-19.1.5-linux-x64-trimmed
+          key: llvm-${{ env.LLVM_TAG }}-linux-x64-trimmed-${{ env.LLVM_CACHE_REV }}
 
-      - name: Prepare LLVM and license files
+      - name: Download and trim bundled LLVM
         if: steps.cache-llvm.outputs.cache-hit != 'true'
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/llvm" "$RUNNER_TEMP/licenses/third_party"
+          rm -rf "$RUNNER_TEMP/llvm"
+          mkdir -p "$RUNNER_TEMP/llvm"
           cd "$RUNNER_TEMP"
-          curl --fail --location --retry 3 --max-time 300 --output "$LLVM_ARCHIVE" \
+          # The archive is ~1.5 GB, so allow plenty of time.
+          curl --fail --location --retry 5 --retry-delay 5 --retry-all-errors \
+            --max-time 1200 --output "$LLVM_ARCHIVE" \
             "https://github.com/llvm/llvm-project/releases/download/$LLVM_TAG/$LLVM_ARCHIVE"
-          tar -xf "$LLVM_ARCHIVE" -C llvm --strip-components 1 \
+          ACTUAL="$(sha256sum "$LLVM_ARCHIVE" | cut -d' ' -f1)"
+          echo "sha256($LLVM_ARCHIVE) = $ACTUAL"
+          if [ -n "$LLVM_SHA256" ] && [ "$ACTUAL" != "$LLVM_SHA256" ]; then
+            echo "::error::LLVM archive checksum mismatch"
+            exit 1
+          fi
+          tar --wildcards -xf "$LLVM_ARCHIVE" -C llvm --strip-components 1 \
             '*/bin/clang-19' '*/bin/lld' '*/lib/clang/19/include'
           rm -f "$LLVM_ARCHIVE"
+          test -x llvm/bin/clang-19
+          test -x llvm/bin/lld
+          test -d llvm/lib/clang/19/include
+
+      - name: Save bundled LLVM
+        if: steps.cache-llvm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-${{ env.LLVM_TAG }}-linux-x64-trimmed-${{ env.LLVM_CACHE_REV }}
 
       - name: Prepare license files
         shell: bash
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/licenses/third_party"
-          curl --fail --location --retry 3 --max-time 60 -o "$RUNNER_TEMP/licenses/LLVM.txt" \
+          curl --fail --location --retry 3 --retry-all-errors --max-time 60 \
+            -o "$RUNNER_TEMP/licenses/LLVM.txt" \
             "https://raw.githubusercontent.com/llvm/llvm-project/$LLVM_TAG/llvm/LICENSE.TXT"
-          curl --fail --location --retry 3 --max-time 60 -o "$RUNNER_TEMP/licenses/DirectXShaderCompiler.txt" \
+          curl --fail --location --retry 3 --retry-all-errors --max-time 60 \
+            -o "$RUNNER_TEMP/licenses/DirectXShaderCompiler.txt" \
             https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/v1.8.2505.1/LICENSE.TXT
           cp "$GITHUB_WORKSPACE/third_party/GPL-3.0.txt" "$RUNNER_TEMP/licenses/third_party/GPL-3.0.txt"
 
       - name: Build and package
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 50
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
@@ -153,9 +327,16 @@ jobs:
             "$RUNNER_TEMP/llvm" "$RUNNER_TEMP/licenses"
           ls -la "$RUNNER_TEMP"
 
+      - name: ccache stats
+        if: always()
+        shell: bash
+        run: |
+          ccache --show-stats || true
+          df -h / || true
+
       - name: Scan release (must pass)
         shell: bash
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           tools/release/scan_release.sh "$RUNNER_TEMP/$PACKAGE_NAME"
@@ -169,3 +350,64 @@ jobs:
             ${{ runner.temp }}/${{ env.PACKAGE_NAME }}.zip
           if-no-files-found: error
           compression-level: 0
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Publish a nightly prerelease and prune old ones (keeps the newest 7).
+  # ---------------------------------------------------------------------------
+  release:
+    needs: [check, build]
+    if: >-
+      needs.build.result == 'success' &&
+      (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      PACKAGE_NAME: gtav-recomp-linux-x64
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KEEP_NIGHTLIES: "7"
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: dist
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la dist
+          (cd dist && sha256sum -- * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Create nightly release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="nightly-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          # Re-running the same commit on the same day replaces that release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag --yes
+          fi
+          gh release create "$tag" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Nightly $(date -u +%Y-%m-%d) (${GITHUB_SHA::7})" \
+            --prerelease \
+            --generate-notes
+
+      - name: Prune old nightlies
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName \
+            --jq "[.[] | select(.tagName | startswith(\"nightly-\"))] | .[${KEEP_NIGHTLIES}:] | .[].tagName" \
+            | while read -r old; do
+                [ -n "$old" ] || continue
+                echo "Deleting old nightly $old"
+                gh release delete "$old" --cleanup-tag --yes
+              done
