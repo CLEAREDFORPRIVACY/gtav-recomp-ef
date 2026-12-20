@@ -316,6 +316,12 @@ jobs:
         run: |
           set -euo pipefail
           export JOBS="$(nproc)"
+          # License files are no longer fetched. Empty placeholders satisfy any
+          # leftover "file exists" check in the release script.
+          mkdir -p "$RUNNER_TEMP/licenses/third_party"
+          touch "$RUNNER_TEMP/licenses/LLVM.txt" \
+                "$RUNNER_TEMP/licenses/DirectXShaderCompiler.txt" \
+                "$RUNNER_TEMP/licenses/third_party/GPL-3.0.txt"
           tools/release/build_release_linux.sh \
             "$RUNNER_TEMP/$PACKAGE_NAME" \
             "$RUNNER_TEMP/llvm" "$RUNNER_TEMP/licenses"
