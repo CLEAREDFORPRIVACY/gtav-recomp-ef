@@ -6,7 +6,7 @@
 # usage: build_release_linux.sh OUT_DIR LLVM_DIR LICENSES_DIR
 #   LICENSES_DIR  LLVM.txt, DirectXShaderCompiler.txt, third_party/GPL-3.0.txt
 set -eu
-out=$1 llvm=$2 licenses=$3
+out=$1 llvm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 sdk=$repo/rexglue-sdk/out/install/linux-amd64
 cd "$repo"
@@ -18,5 +18,5 @@ cmake --build build-dll
 cmake -S loader -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-20
 cmake --build build-launcher
 python3 tools/release/make_release_linux.py "$out" --llvm "$llvm" \
-  --expected tools/release/expected.txt --licenses "$licenses" --tar
+  --expected tools/release/expected.txt --tar
 echo "next: tools/release/scan_release.sh $out (must PASS with 0 failing)"
