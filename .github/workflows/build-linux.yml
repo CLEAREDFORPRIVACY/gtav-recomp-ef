@@ -69,7 +69,7 @@ jobs:
             clang-20 lld-20 llvm-20 ninja-build cmake python3 pkg-config nasm ccache \
             libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev \
             libxkbcommon-dev libwayland-dev libdrm-dev libgbm-dev libegl-dev libgl-dev \
-            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan-dev
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan-dev libxtst-dev
           sudo ln -sf "$(command -v llvm-nm-20)" /usr/local/bin/llvm-nm
 
       - name: Cache ccache
