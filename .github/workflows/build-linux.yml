@@ -1,0 +1,124 @@
+name: Build Linux
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOBS: "4"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      PACKAGE_NAME: gtav-recomp-linux-x64
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check out and patch dependencies
+        shell: bash
+        run: |
+          checkout_dependency() {
+            local repo=$1 commit=$2 path=$3
+            git clone --filter=blob:none --no-checkout "https://github.com/${repo}.git" "$path"
+            git -C "$path" checkout --detach "$commit"
+            git -C "$path" submodule update --init --recursive --depth 1 --jobs "$JOBS"
+          }
+
+          mkdir -p thirdparty
+          checkout_dependency rexglue/rexglue-sdk f5337cdc947ff6d4c4196737e2c807a48f2a1fc2 rexglue-sdk
+          checkout_dependency renderbag/plume 0ce184b19270e49236afbb74052a6b267494b86b thirdparty/plume
+          checkout_dependency hedge-dev/XenosRecomp 990d03b28a27b50277ee5d8d942e1c5f873869d1 thirdparty/XenosRecomp
+
+          git -C rexglue-sdk apply "$GITHUB_WORKSPACE/rexglue-sdk-gtav-linux.patch"
+          # The release packager requires SDL 3.4.22 for wired Xbox controllers.
+          sdl_path=rexglue-sdk/thirdparty/sdl3
+          sdl_commit=4efb4a0d95e8187a77f2574d197e6843e483c5bf
+          git -C "$sdl_path" fetch --depth 1 origin "$sdl_commit"
+          git -C "$sdl_path" checkout --detach "$sdl_commit"
+          git -C rexglue-sdk/thirdparty/FFmpeg apply "$GITHUB_WORKSPACE/ffmpeg-gtav.patch"
+          git -C thirdparty/plume apply "$GITHUB_WORKSPACE/plume-gtav.patch"
+          git -C thirdparty/XenosRecomp apply "$GITHUB_WORKSPACE/xenosrecomp-gtav.patch"
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm20.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-20 lld-20 llvm-20 ninja-build cmake python3 pkg-config nasm \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev \
+            libxkbcommon-dev libwayland-dev libdrm-dev libgbm-dev libegl-dev libgl-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan-dev
+          # scripts may call unversioned llvm-nm
+          sudo ln -sf "$(command -v llvm-nm-20)" /usr/local/bin/llvm-nm
+
+      - name: Build rexglue SDK
+        shell: bash
+        working-directory: rexglue-sdk
+        run: |
+          # ASSUMPTION: adjust to however the SDK is normally built/installed.
+          # The packager expects the install tree at out/install/linux-amd64.
+          cmake -S . -B out/build/linux-amd64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DCMAKE_INSTALL_PREFIX="$PWD/out/install/linux-amd64"
+          cmake --build out/build/linux-amd64 --parallel "$JOBS"
+          cmake --install out/build/linux-amd64
+
+      - name: Build XenosRecomp
+        shell: bash
+        run: |
+          cmake -S thirdparty/XenosRecomp -B build/xenosrecomp -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20
+          cmake --build build/xenosrecomp --parallel "$JOBS"
+
+      - name: Prepare LLVM and license files
+        shell: bash
+        run: |
+          llvm_tag=llvmorg-19.1.5
+          archive=LLVM-19.1.5-Linux-X64.tar.xz
+          mkdir -p "$RUNNER_TEMP/llvm" "$RUNNER_TEMP/licenses/third_party"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/llvm/llvm-project/releases/download/$llvm_tag/$archive"
+          # TODO: pin the checksum like the macOS workflow:
+          # echo "<sha256>  $archive" | sha256sum -c
+          tar -xf "$archive" -C llvm --strip-components 1 \
+            '*/bin/clang-19' '*/bin/lld' '*/lib/clang/19/include'
+          rm "$archive"
+          curl --fail --location --retry 3 --output licenses/LLVM.txt \
+            "https://raw.githubusercontent.com/llvm/llvm-project/$llvm_tag/llvm/LICENSE.TXT"
+          curl --fail --location --retry 3 --output licenses/DirectXShaderCompiler.txt \
+            https://raw.githubusercontent.com/microsoft/DirectXShaderCompiler/v1.8.2505.1/LICENSE.TXT
+          cp "$GITHUB_WORKSPACE/third_party/GPL-3.0.txt" licenses/third_party/GPL-3.0.txt
+
+      - name: Build and package
+        shell: bash
+        run: |
+          tools/release/build_release_linux.sh \
+            "$RUNNER_TEMP/$PACKAGE_NAME" \
+            "$RUNNER_TEMP/llvm" "$RUNNER_TEMP/licenses"
+          ls -la "$RUNNER_TEMP"
+
+      - name: Scan release (must pass)
+        shell: bash
+        run: |
+          tools/release/scan_release.sh "$RUNNER_TEMP/$PACKAGE_NAME"
+
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.PACKAGE_NAME }}
+          path: |
+            ${{ runner.temp }}/${{ env.PACKAGE_NAME }}.tar*
+            ${{ runner.temp }}/${{ env.PACKAGE_NAME }}.zip
+          if-no-files-found: error
+          compression-level: 0
