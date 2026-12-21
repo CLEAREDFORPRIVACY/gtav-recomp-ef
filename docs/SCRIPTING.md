@@ -448,10 +448,17 @@ install one, copy its folder into `scripts/`. `NOTES.md` says what was ported or
 | `action` | Action Moves: bullet time with a meter, shoot-dodge slow motion, ragdoll on demand | = menu, `.` bullet time, `,` ragdoll | original |
 | `persist` | Persistent Vehicles: saved cars stay where you parked them between sessions, with colours, plate and upgrades | ; menu, ' save / forget | original |
 | `turf` | Turf Wars: nine gang zones on the map, three-wave wars to take them, income, counter-attacks | `\` menu, `/` start a war | original |
-| `jobs` | Side Jobs: taxi fares in any car, paramedic calls in an ambulance, with pay | `` ` `` menu | original |
+| `jobs` | Side Jobs: taxi, paramedic, towing, firefighter, deliveries, flight school and train driver, with pay | `` ` `` menu | original |
 | `firstperson` | First Person: a first-person view on foot and in vehicles (the 360 game has none) | `-` toggle, Shift + `-` menu | original |
 | `photo` | Photo Mode: a free camera with freeze time, filters, field of view, roll, no HUD | Numpad Enter | original |
 | `props` | Prop Placer: place ramps, barriers, containers and more; saved, they come back | Page Up menu, Page Down place | original |
+| `races` | Street Races: checkpoint races against AI rivals on four tracks or your own; fees, prizes, best times | N menu, Shift + N checkpoint | original |
+| `robbery` | Robberies: banks, ATMs, mugging, cash trucks; lose the police to keep the money | M menu | original |
+| `emotes` | Emotes: the game's ambient actions, gestures, dances and walk styles on demand | X (on foot) menu, Shift + X repeat | original |
+| `survival` | Survival Needs: hunger, thirst and sleep; stores, vending machines, carried snacks | F9 menu | original |
+| `dealer` | Car Dealer: showroom, test drives, buy with your money, sell, a garage that delivers | F11 menu | original |
+| `pet` | Pet Companion: a dog that follows, stays, rides along, defends you and comes back | Right Ctrl menu (aiming: attack) | original |
+| `world` | World Control: weather, time (frozen, fast, real clock), traffic density, blackout, riots, wind, gravity | F8 menu | original |
 
 The C++ and C# originals read game memory and draw textures, which scripts here can't; the notes
 list how each port replaces that. Every menu also works with the mouse, the controller (Mods menu:

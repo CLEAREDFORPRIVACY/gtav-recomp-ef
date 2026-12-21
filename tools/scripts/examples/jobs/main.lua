@@ -1,5 +1,6 @@
--- Side Jobs: taxi fares and paramedic calls, an original example mod in the spirit of the popular
--- PC job scripts (ride-hailing driver, ambulance missions).
+-- Side Jobs: taxi fares, paramedic calls, towing, firefighting, deliveries, flight school and train
+-- driving, an original example mod in the spirit of the popular PC job scripts. (The newer five are
+-- described in NOTES.md and above each of them below.)
 --
 -- ` (the key left of 1) opens the menu: start or stop a job, get an ambulance. Change it in
 -- `config` below; the menu is also in the controller's Mods menu.
@@ -108,9 +109,22 @@ local function clear_job(keep_kind)
     N.SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(job.ped, false)
     N.SET_PED_AS_NO_LONGER_NEEDED(native.ref(job.ped))
   end
-  local kind = job.kind
+  if job.cp then N.DELETE_CHECKPOINT(job.cp) end
+  for _, f in ipairs(job.fires or {}) do N.REMOVE_SCRIPT_FIRE(f) end
+  if job.fire_at then N.STOP_FIRE_IN_RANGE(job.fire_at[1], job.fire_at[2], job.fire_at[3], 15.0) end
+  for _, c in ipairs(job.cars or {}) do
+    if Nb.DOES_ENTITY_EXIST(c) then N.SET_VEHICLE_AS_NO_LONGER_NEEDED(native.ref(c)) end
+  end
+  local kind, train = job.kind, job.train
   job = nil
-  if keep_kind then job = {kind = kind, stage = "next", next_at = game.time() + 5000} end
+  if keep_kind then job = {kind = kind, stage = "next", next_at = game.time() + 5000, train = train} end
+  if train and not keep_kind and Nb.DOES_ENTITY_EXIST(train) then
+    if Nb.IS_PED_IN_VEHICLE(me(), train, false) then  -- step down beside it first
+      local x, y, z = Nv.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(train, 4.0, 0.0, 0.0)
+      N.SET_ENTITY_COORDS(me(), x, y, z, false, false, false, false)
+    end
+    N.DELETE_MISSION_TRAIN(native.ref(train))
+  end
 end
 local function stop_job(why)
   if job and why then notify(why) end
@@ -272,6 +286,300 @@ local function medic_update(v, px, py, speed)
   end
 end
 
+--- more jobs: towing, firefighter, deliveries, flight school, train driver -----------------------
+-- Each kind has new() (set up the next call) and update(v, px, py, speed); its own entities are in
+-- job.cars / job.fires / job.train, cleaned up by clear_job.
+
+local function in_model(v, names)
+  local m = N.GET_ENTITY_MODEL(v) & 0xFFFFFFFF
+  for _, n in ipairs(names) do if m == (joaat(n) & 0xFFFFFFFF) then return true end end
+  return false
+end
+local function load_model(name)
+  local m = joaat(name)
+  if not Nb.IS_MODEL_IN_CDIMAGE(m) then return nil end
+  N.REQUEST_MODEL(m)
+  local t0 = game.time()
+  while not Nb.HAS_MODEL_LOADED(m) do
+    if game.time() - t0 > 5000 then return nil end
+    wait(0)
+  end
+  return m
+end
+-- A road point 'near'..'far' m away in a random direction.
+local function road_away(near, far)
+  local px, py, pz = Nv.GET_ENTITY_COORDS(me(), true)
+  for _ = 1, 8 do
+    local a, d = math.random() * 2 * math.pi, near + math.random() * (far - near)
+    local x, y, z = road_near(px + math.cos(a) * d, py + math.sin(a) * d, pz)
+    local dd = dist2d(x, y, px, py)
+    if dd > near * 0.6 and dd < far * 1.5 then return x, y, z end
+  end
+  return road_near(px + near, py, pz)
+end
+J.road_away = road_away
+
+local TOW_TRUCKS, FIRE_TRUCKS = {"TOWTRUCK", "TOWTRUCK2"}, {"FIRETRUK"}
+local DELIVERY_VANS = {"BOXVILLE2", "BURRITO3", "SPEEDO", "PONY", "MULE", "BENSON"}
+local IMPOUND = {409.0, -1623.0, 29.3}
+J.IMPOUND = IMPOUND
+
+-- Towing: a broken-down car somewhere near, hooked up and brought to the impound lot.
+local function new_tow()
+  local v = vehicle()
+  if not v or not in_model(v, TOW_TRUCKS) then stop_job("Towing: get in a tow truck (the menu has one)") return end
+  local m = load_model(({"ASEA", "PRIMO", "EMPEROR", "INGOT", "REGINA", "STANIER"})[math.random(6)])
+  if not m then job.next_at = game.time() + 3000 return end
+  local x, y, z = road_away(250, 600)
+  local car = N.CREATE_VEHICLE(m, x, y, z, math.random(0, 359) + 0.0, false, false)
+  N.SET_MODEL_AS_NO_LONGER_NEEDED(m)
+  N.SET_ENTITY_AS_MISSION_ENTITY(car, true, true)
+  N.SET_VEHICLE_ENGINE_HEALTH(car, 150.0)
+  N.SET_VEHICLE_INDICATOR_LIGHTS(car, 0, true)
+  N.SET_VEHICLE_INDICATOR_LIGHTS(car, 1, true)
+  N.SET_VEHICLE_DOORS_LOCKED(car, 2)
+  job.cars, job.car, job.stage = {car}, car, "hook"
+  job.started = game.time()
+  set_target(x, y, z, 5, "Broken-down car")
+  notify("Towing: a car broke down (yellow). Back up to it to hook it.")
+end
+-- Hooked: the game's tow hook, or (when the hook doesn't take, as on some trucks) the car held
+-- rigidly behind the truck.
+local function hooked(v, car)
+  return Nb.IS_VEHICLE_ATTACHED_TO_TOW_TRUCK(v, car) or Nb.IS_ENTITY_ATTACHED_TO_ENTITY(car, v)
+end
+local function unhook(v, car)
+  if Nb.IS_VEHICLE_ATTACHED_TO_TOW_TRUCK(v, car) then N.DETACH_VEHICLE_FROM_TOW_TRUCK(v, car) end
+  if Nb.IS_ENTITY_ATTACHED_TO_ENTITY(car, v) then N.DETACH_ENTITY(car, true, true) end
+end
+local function tow_update(v, px, py, speed)
+  local car = job.car
+  if not Nb.DOES_ENTITY_EXIST(car) then clear_job(true) return end
+  if job.stage == "hook" then
+    if hooked(v, car) then
+      job.stage = "impound"
+      set_target(IMPOUND[1], IMPOUND[2], IMPOUND[3], 5, "Impound lot")
+      notify("Hooked. To the impound lot in Davis.")
+      return
+    end
+    -- Help with the hook: the truck's back close to the car, stopped.
+    local hx, hy = Nv.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(v, 0.0, -5.5, 0.0)
+    local cx, cy = Nv.GET_ENTITY_COORDS(car, true)
+    if dist2d(hx, hy, cx, cy) < 4.0 and speed < 2.0 then
+      if job.hook_tried and game.time() - job.hook_tried > 500 then
+        N.ATTACH_ENTITY_TO_ENTITY(car, v, 0, 0.0, -7.0, 0.4, 6.0, 0.0, 0.0, false, false, true, false, 2, true)
+      elseif not job.hook_tried then
+        N.ATTACH_VEHICLE_TO_TOW_TRUCK(v, car, false, 0.0, 0.0, 0.0)
+        job.hook_tried = game.time()
+      end
+    end
+  elseif job.stage == "impound" then
+    if not hooked(v, car) then
+      job.stage, job.hook_tried = "hook", nil
+      local cx, cy, cz = Nv.GET_ENTITY_COORDS(car, true)
+      set_target(cx, cy, cz, 5, "Broken-down car")
+      notify("The car came off the hook")
+      return
+    end
+    if dist2d(px, py, IMPOUND[1], IMPOUND[2]) < 25.0 and speed < 2.0 then
+      unhook(v, car)
+      stats.tows = (stats.tows or 0) + 1
+      pay(180 + (game.time() - job.started < 240000 and 70 or 0), "Tow job")
+      clear_job(true)
+    end
+  end
+end
+
+-- Firefighter: a car on fire; put it out before it spreads (3 minutes).
+local function new_fire()
+  local v = vehicle()
+  if not v or not in_model(v, FIRE_TRUCKS) then stop_job("Firefighter: get in a fire truck (the menu has one)") return end
+  local m = load_model("EMPEROR")
+  if not m then job.next_at = game.time() + 3000 return end
+  local x, y, z = road_away(250, 600)
+  local car = N.CREATE_VEHICLE(m, x, y, z, 0.0, false, false)
+  N.SET_MODEL_AS_NO_LONGER_NEEDED(m)
+  N.SET_ENTITY_AS_MISSION_ENTITY(car, true, true)
+  job.cars, job.fires = {car}, {}
+  job.fire_at = {x, y, z}
+  job.stage, job.lit, job.deadline = "fire", false, game.time() + 180000
+  set_target(x, y, z, 1, "Fire")
+  notify("Firefighter: a car is burning (red). 3 minutes.")
+end
+local function light_fire()
+  local x, y, z = job.fire_at[1], job.fire_at[2], job.fire_at[3]
+  N.START_ENTITY_FIRE(job.cars[1])
+  for _, o in ipairs({{2.5, 0}, {-2.5, 0}, {0, 3}, {0, -3}}) do
+    job.fires[#job.fires + 1] = N.START_SCRIPT_FIRE(x + o[1], y + o[2], z, 10, false)
+  end
+  job.lit = true
+end
+J.light_fire = light_fire
+local function fire_update(v, px, py, speed)
+  local x, y, z = job.fire_at[1], job.fire_at[2], job.fire_at[3]
+  -- The fire is lit when you come near (fires far from the player go out by themselves).
+  if not job.lit and dist2d(px, py, x, y) < 150.0 then light_fire() end
+  if game.time() > job.deadline then notify("~r~Firefighter: it spread. Too late.~s~") clear_job(true) return end
+  if job.lit and N.GET_NUMBER_OF_FIRES_IN_RANGE(x, y, z, 12.0) == 0
+      and not (Nb.DOES_ENTITY_EXIST(job.cars[1]) and Nb.IS_ENTITY_ON_FIRE(job.cars[1])) then
+    local left = (job.deadline - game.time()) / 1000
+    stats.fires = (stats.fires or 0) + 1
+    pay(220 + left, "Fire out")
+    clear_job(true)
+  end
+end
+
+-- Deliveries: three addresses, in a van; a bonus for the whole round in time.
+local function new_delivery()
+  local v = vehicle()
+  local class = v and N.GET_VEHICLE_CLASS(v)
+  if class ~= 12 and class ~= 20 then stop_job("Deliveries: get in a van (the menu has one)") return end
+  job.drops, job.left = {}, 3
+  for i = 1, 3 do job.drops[i] = {road_away(200 + i * 150, 500 + i * 200)} end
+  job.stage, job.deadline = "drop", game.time() + 360000
+  local d = job.drops[1]
+  set_target(d[1], d[2], d[3], 2, "Delivery")
+  notify("Deliveries: 3 parcels. Stop at each address (green). 6 minutes for the bonus.")
+end
+local function delivery_update(v, px, py, speed)
+  local d = job.drops[4 - job.left]
+  if dist2d(px, py, d[1], d[2]) < 10.0 and speed < 1.0 then
+    job.hold = (job.hold or 0) + Nf.GET_FRAME_TIME()
+    if job.hold < 2.0 then return end
+    job.hold = 0
+    job.left = job.left - 1
+    pay(60, "Parcel delivered")
+    if job.left == 0 then
+      if game.time() < job.deadline then pay(120, "Round bonus") end
+      stats.rounds = (stats.rounds or 0) + 1
+      clear_job(true)
+      return
+    end
+    local n = job.drops[4 - job.left]
+    set_target(n[1], n[2], n[3], 2, "Delivery")
+  else
+    job.hold = 0
+  end
+end
+
+-- Flight school: six rings in the air around where you took off, then land back there.
+local function new_flight()
+  local v = vehicle()
+  if not v then stop_job("Flight school: get in a plane or helicopter (the menu has one)") return end
+  local m = N.GET_ENTITY_MODEL(v)
+  if not Nb.IS_THIS_MODEL_A_PLANE(m) and not Nb.IS_THIS_MODEL_A_HELI(m) then
+    stop_job("Flight school: get in a plane or helicopter (the menu has one)")
+    return
+  end
+  local x, y, z = Nv.GET_ENTITY_COORDS(v, true)
+  local a0 = math.rad(Nf.GET_ENTITY_HEADING(v))
+  job.rings, job.ring = {}, 1
+  for i = 1, 6 do
+    local a = a0 + i * math.pi / 3
+    job.rings[i] = {x - math.sin(a) * 450, y + math.cos(a) * 450, z + 120 + (i % 3) * 60}
+  end
+  job.rings[7] = {x, y, z}
+  job.stage, job.started = "ring", game.time()
+  local r = job.rings[1]
+  set_target(r[1], r[2], r[3], 5, "Ring 1")
+  N.SET_BLIP_ROUTE(job.blip, false)
+  notify("Flight school: fly through 6 rings (yellow), then land where you started")
+end
+local function flight_update(v, px, py, speed)
+  local r = job.rings[job.ring]
+  local x, y, z = Nv.GET_ENTITY_COORDS(v, true)
+  if job.ring <= 6 then
+    if not job.cp then
+      job.cp = N.CREATE_CHECKPOINT(42, r[1], r[2], r[3], r[1], r[2], r[3], 25.0, 255, 200, 40, 140, 0)
+    end
+    if math.sqrt((x - r[1]) ^ 2 + (y - r[2]) ^ 2 + (z - r[3]) ^ 2) < 30.0 then
+      N.DELETE_CHECKPOINT(job.cp) job.cp = nil
+      N.PLAY_SOUND_FRONTEND(-1, "CHECKPOINT_NORMAL", "HUD_MINI_GAME_SOUNDSET", true)
+      job.ring = job.ring + 1
+      local n = job.rings[job.ring]
+      set_target(n[1], n[2], n[3], 5, job.ring <= 6 and ("Ring " .. job.ring) or "Land here")
+      N.SET_BLIP_ROUTE(job.blip, false)
+    end
+  elseif dist2d(x, y, r[1], r[2]) < 60.0 and not Nb.IS_ENTITY_IN_AIR(v) and speed < 2.0 then
+    local secs = (game.time() - job.started) / 1000
+    stats.flights = (stats.flights or 0) + 1
+    pay(300 + math.max(0, 240 - secs) * 2, string.format("Flight school (%d s)", math.floor(secs)))
+    stop_job()
+  end
+end
+
+-- Train driver: a freight train from the nearest track; hold the throttle (accelerate / brake) and
+-- stop at each station. Stations are measured along the line: the next one is 0.8-1.6 km on.
+local TRAIN_MODELS = {"FREIGHT", "FREIGHTCAR", "FREIGHTCONT1", "FREIGHTCONT2", "FREIGHTGRAIN", "TANKERCAR"}
+J.TRAIN_MODELS = TRAIN_MODELS
+local function new_train()
+  if job.train then
+    job.station_at = job.travelled + 800 + math.random() * 800
+    job.stage = "drive"
+    return
+  end
+  for _, n in ipairs(TRAIN_MODELS) do if not load_model(n) then stop_job("Train driver: no trains in this game") return end end
+  local x, y, z = Nv.GET_ENTITY_COORDS(me(), true)
+  local train = N.CREATE_MISSION_TRAIN(0, x, y, z, true)
+  for _, n in ipairs(TRAIN_MODELS) do N.SET_MODEL_AS_NO_LONGER_NEEDED(joaat(n)) end
+  if train == 0 then stop_job("Train driver: no train") return end
+  job.train, job.train_speed, job.travelled = train, 0.0, 0.0
+  local tx, ty, tz = Nv.GET_ENTITY_COORDS(train, true)
+  log(string.format("train at %.0f %.0f %.0f (asked near %.0f %.0f)", tx, ty, tz, x, y))
+  N.SET_PED_INTO_VEHICLE(me(), train, -1)
+  job.station_at = 800 + math.random() * 800
+  job.stage = "drive"
+  notify("Train driver: accelerate and brake to drive. Stop at the station.")
+end
+local function train_update(v, px, py, speed)
+  local train = job.train
+  if not train or not Nb.DOES_ENTITY_EXIST(train) then stop_job("Train driver: the train is gone") return end
+  if v ~= train and not Nb.IS_PED_IN_VEHICLE(me(), train, false) then return end
+  local dt = Nf.GET_FRAME_TIME()
+  local throttle = Nf.GET_CONTROL_NORMAL(0, 71) - Nf.GET_CONTROL_NORMAL(0, 72)
+  job.train_speed = math.max(0.0, math.min(28.0, job.train_speed + throttle * 3.0 * dt))
+  N.SET_TRAIN_SPEED(train, job.train_speed)
+  N.SET_TRAIN_CRUISE_SPEED(train, job.train_speed)
+  job.travelled = job.travelled + job.train_speed * dt
+  local to_go = job.station_at - job.travelled
+  if to_go < -80 then
+    notify("~o~You missed the station~s~")
+    job.station_at = job.travelled + 800 + math.random() * 800
+  elseif math.abs(to_go) < 40 and job.train_speed < 0.5 then
+    stats.stations = (stats.stations or 0) + 1
+    pay(120 + math.floor(40 - math.abs(to_go)) * 3, "Station stop")
+    job.station_at = job.travelled + 800 + math.random() * 800
+  end
+end
+J.train_update = train_update
+
+local MORE = {
+  tow = {new = new_tow, update = tow_update, name = "TOWING"},
+  fire = {new = new_fire, update = fire_update, name = "FIREFIGHTER"},
+  delivery = {new = new_delivery, update = delivery_update, name = "DELIVERIES"},
+  flight = {new = new_flight, update = flight_update, name = "FLIGHT SCHOOL"},
+  train = {new = new_train, update = train_update, name = "TRAIN"},
+}
+J.MORE = MORE
+
+local function get_vehicle(names, where)
+  local m
+  for _, n in ipairs(names) do m = load_model(n) if m then break end end
+  if not m then notify("Not in this game") return nil end
+  local x, y, z = Nv.GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(me(), 0.0, 8.0, 0.0)
+  if where ~= "here" then
+    local rx, ry, rz = road_near(x, y, z)
+    if dist2d(rx, ry, x, y) < 40.0 then x, y, z = rx, ry, rz end
+  end
+  local v = N.CREATE_VEHICLE(m, x, y, z + (where == "here" and 1.0 or 0.0), Nf.GET_ENTITY_HEADING(me()), false, false)
+  N.SET_MODEL_AS_NO_LONGER_NEEDED(m)
+  N.SET_PED_INTO_VEHICLE(me(), v, -1)
+  N.SET_VEHICLE_AS_NO_LONGER_NEEDED(native.ref(v))
+  return v
+end
+J.get_vehicle = get_vehicle
+J.TOW_TRUCKS, J.FIRE_TRUCKS, J.DELIVERY_VANS = TOW_TRUCKS, FIRE_TRUCKS, DELIVERY_VANS
+
 --- menu -------------------------------------------------------------------------------------------
 
 local function start(kind)
@@ -303,6 +611,15 @@ local main = Menu.new("Side Jobs", "JOBS")
 main:Action("Taxi: start driving fares", function() start("taxi") end)
 main:Action("Paramedic: start answering calls", function() start("medic") end)
 main:Action("Paramedic: get an ambulance", function() get_ambulance() end)
+main:Action("Towing: start", function() start("tow") end)
+main:Action("Towing: get a tow truck", function() get_vehicle(TOW_TRUCKS) end)
+main:Action("Firefighter: start", function() start("fire") end)
+main:Action("Firefighter: get a fire truck", function() get_vehicle(FIRE_TRUCKS) end)
+main:Action("Deliveries: start", function() start("delivery") end)
+main:Action("Deliveries: get a van", function() get_vehicle(DELIVERY_VANS) end)
+main:Action("Flight school: get a helicopter and start", function() if get_vehicle({"MAVERICK", "FROGGER"}, "here") then start("flight") end end)
+main:Action("Flight school: start (in a plane or helicopter)", function() start("flight") end)
+main:Action("Train driver: start", function() start("train") end)
 main:Action("Stop the job", function() stop_job("Job stopped") end)
 J.menus = {main = main}
 
@@ -311,7 +628,16 @@ J.menus = {main = main}
 local function hud()
   if not job then return end
   local text
-  if job.kind == "taxi" then
+  if MORE[job.kind] then
+    text = MORE[job.kind].name .. (job.stage == "next" and "  waiting for the next call..." or "")
+    if job.deadline and job.stage ~= "next" then text = text .. string.format("   %d s", math.max(0, math.floor((job.deadline - game.time()) / 1000))) end
+    if job.kind == "train" and job.station_at then
+      text = text .. string.format("   %.0f km/h   station in %d m", (job.train_speed or 0) * 3.6, math.floor(job.station_at - job.travelled))
+    end
+    if job.kind == "delivery" and job.left then text = text .. string.format("   %d parcels left", job.left) end
+    if job.kind == "flight" and job.ring then text = text .. (job.ring <= 6 and string.format("   ring %d/6", job.ring) or "   land") end
+    text = text .. string.format("   $%d", stats.earned)
+  elseif job.kind == "taxi" then
     text = job.stage == "ride" and ("TAXI  to " .. job.place) or (job.stage == "next" and "TAXI  looking for a fare..." or "TAXI  pick up the passenger")
     text = text .. string.format("   fares %d  $%d", stats.fares, stats.earned)
   else
@@ -327,7 +653,7 @@ local function update()
   if Nb.IS_ENTITY_DEAD(me()) then stop_job("Job over") return end
   if job.stage == "next" then
     if game.time() >= job.next_at then
-      if job.kind == "taxi" then new_fare() else new_patient() end
+      if job.kind == "taxi" then new_fare() elseif job.kind == "medic" then new_patient() else MORE[job.kind].new() end
     end
     return
   end
@@ -338,7 +664,9 @@ local function update()
   end
   local px, py = Nv.GET_ENTITY_COORDS(me(), true)
   local speed = Nf.GET_ENTITY_SPEED(v)
-  if job.kind == "taxi" then taxi_update(v, px, py, speed) else medic_update(v, px, py, speed) end
+  if job.kind == "taxi" then taxi_update(v, px, py, speed)
+  elseif job.kind == "medic" then medic_update(v, px, py, speed)
+  else MORE[job.kind].update(v, px, py, speed) end
 end
 
 function on_stop() clear_job(false) end
