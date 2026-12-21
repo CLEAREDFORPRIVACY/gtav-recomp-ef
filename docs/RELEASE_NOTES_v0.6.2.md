@@ -9,11 +9,13 @@ on every platform, phones included. The script host is by [@pm-rxtech](https://g
 
 - **Install a mod**: put its folder (with `main.lua`) in the `scripts` folder next to the game (Mac:
   the game folder; Android: `Android/data/<the app>/files/scripts`; iPhone: the app's Documents).
-- **Seventeen example mods, all off**, in `mods-examples/`: Mods Trainer, Speedometer, Simple Fuel,
+- **24 example mods, all off**, in `mods-examples/`: Mods Trainer, Speedometer, Simple Fuel,
   Zombies, Beat Patrol, Pursuit, Escort, Chaos (116 of Chaos Mod V's effects), Vehicle Controls
   (indicators, seatbelt, cruise control), Superpowers (flight, super jump, force push), Action
-  Moves (bullet time, shoot-dodge), Persistent Vehicles, Turf Wars, Side Jobs (taxi, paramedic),
-  First Person, Photo Mode and Prop Placer. Copy a folder into
+  Moves (bullet time, shoot-dodge), Persistent Vehicles, Turf Wars, Side Jobs (taxi, paramedic,
+  towing, firefighter, deliveries, flight school, train driver), First Person, Photo Mode, Prop
+  Placer, Street Races, Robberies (banks, ATMs, cash trucks), Emotes, Survival Needs, Car Dealer,
+  Pet Companion and World Control. Copy a folder into
   `scripts/` to play it; its `NOTES.md` lists the keys. Every mod menu works with keyboard, mouse,
   controller (RB + D-pad Right opens the Mods menu) and touch.
 - **Mods page** in the settings menu: every mod's state, cost per frame and last error, on/off,
